@@ -9,7 +9,7 @@ class Car:
         self.v = 0.0 #velocity
 
         self.wheelbase = wheelbase
-        self.max_steering = np.radians(30)
+        self.max_steering = np.radians(20)
         self.max_v = 20.0
         self.max_acceleration = 5.0
 
@@ -142,7 +142,7 @@ class DynamicCar:
         # SUMOWANIE SIŁ WZDŁUŻNYCH
         F_x = F_longitudinal - F_drag - F_roll
 
-        # ZABEZPIECZENIE: Opory nie mogą "pchać" stojącego auta do tyłu
+        # Opory nie mogą "pchać" stojącego auta do tyłu
         if throttle == 0 and abs(self.v_x) < 0.2:
             F_x = 0
             self.v_x = 0
@@ -157,7 +157,7 @@ class DynamicCar:
         # Całkowita prędkość pojazdu (wektorowa z pitagorasa)
         total_speed = np.hypot(self.v_x, self.v_y)
 
-        # PODEJŚCIE HYBRYDOWE: W pewnych sytuacjech przełączamy na model kinematyczny
+        # W pewnych sytuacjech przełączamy na model kinematyczny
         # Kiedy startujemy z miejsca lub jedziemy bardzo wolno
         # Unikamy problemów z 0 w niektórych wzorach
         is_slow = total_speed < 2.0 and abs(throttle) <= 0.1
@@ -176,55 +176,56 @@ class DynamicCar:
             else:
                 self.yaw_rate = 0.0
 
-        # 3. MODEL DYNAMICZNY (dla v_x >= 2.0 m/s)
+        else:
+            # MODEL DYNAMICZNY (dla v_x >= 2.0 m/s)
 
-        # Obliczanie kątów znoszenia opon (Slip Angles: alfa_f, alfa_r)
-        # Zabezpieczenie przed dzieleniem przez zero
-        vx_safe = self.v_x if abs(self.v_x) > 0.1 else 0.1 * np.sign(self.v_x)
+            # Obliczanie kątów znoszenia opon (Slip Angles: alfa_f, alfa_r)
+            # Zabezpieczenie przed dzieleniem przez zero
+            vx_safe = self.v_x if abs(self.v_x) > 0.1 else 0.1 * np.sign(self.v_x)
 
-        alpha_f = np.arctan2((self.v_y + self.l_f * self.yaw_rate), vx_safe) - delta
-        alpha_r = np.arctan2((self.v_y - self.l_r * self.yaw_rate), vx_safe)
+            alpha_f = np.arctan2((self.v_y + self.l_f * self.yaw_rate), vx_safe) - delta
+            alpha_r = np.arctan2((self.v_y - self.l_r * self.yaw_rate), vx_safe)
 
-        self.alpha_f = alpha_f
-        self.alpha_r = alpha_r
+            self.alpha_f = alpha_f
+            self.alpha_r = alpha_r
 
-        # Liniowy model opony: Siła boczna jest proporcjonalna do kąta znoszenia
-        raw_F_yf = -self.C_af * alpha_f
-        raw_F_yr = -self.C_ar * alpha_r
+            # Liniowy model opony: Siła boczna jest proporcjonalna do kąta znoszenia
+            raw_F_yf = -self.C_af * alpha_f
+            raw_F_yr = -self.C_ar * alpha_r
 
-        # OBLICZANIE LIMITÓW PRZYCZEPNOŚCI
-        # Obciążenie pionowe na osie (F_z = m * g). Używamy proporcji rozstawu osi.
-        total_weight = self.m * self.gravity
-        F_z_f = total_weight * (self.l_r / (self.l_f + self.l_r))  # Nacisk na przód
-        F_z_r = total_weight * (self.l_f / (self.l_f + self.l_r))  # Nacisk na tył
+            # OBLICZANIE LIMITÓW PRZYCZEPNOŚCI
+            # Obciążenie pionowe na osie (F_z = m * g). Używamy proporcji rozstawu osi.
+            total_weight = self.m * self.gravity
+            F_z_f = total_weight * (self.l_r / (self.l_f + self.l_r))  # Nacisk na przód
+            F_z_r = total_weight * (self.l_f / (self.l_f + self.l_r))  # Nacisk na tył
 
-        # Maksymalna siła boczna zależy od nacisku i współczynnika tarcia (F_max = mu * F_z)
-        max_F_yf = self.mu_f * F_z_f
-        max_F_yr = self.mu_r * F_z_r
+            # Maksymalna siła boczna zależy od nacisku i współczynnika tarcia (F_max = mu * F_z)
+            max_F_yf = self.mu_f * F_z_f
+            max_F_yr = self.mu_r * F_z_r
 
-        # Nałożenie limitów na siłę znoszenia opon aby łatwiej zaobserwować poślizg
-        F_yf = np.clip(raw_F_yf, -max_F_yf, max_F_yf)
-        F_yr = np.clip(raw_F_yr, -max_F_yr, max_F_yr)
+            # Nałożenie limitów na siłę znoszenia opon aby łatwiej zaobserwować poślizg
+            F_yf = np.clip(raw_F_yf, -max_F_yf, max_F_yf)
+            F_yr = np.clip(raw_F_yr, -max_F_yr, max_F_yr)
 
-        # Równania ruchu (Dynamics)
+            # Równania ruchu (Dynamics)
 
-        # Przyspieszenie kątowe (Moment obrotowy dzielony przez moment bezwładności)
-        # Przyspieszenia z uwzględnieniem sił odśrodkowych
-        a_x = acceleration + self.v_y * self.yaw_rate
-        a_y = (F_yf * np.cos(delta) + F_yr) / self.m - self.v_x * self.yaw_rate
+            # Przyspieszenie kątowe (Moment obrotowy dzielony przez moment bezwładności)
+            # Przyspieszenia z uwzględnieniem sił odśrodkowych
+            a_x = acceleration + self.v_y * self.yaw_rate
+            a_y = (F_yf * np.cos(delta) + F_yr) / self.m - self.v_x * self.yaw_rate
 
-        # Naturalne tłumienie ruchu obrotowego (Yaw Damping)
-        # Ma na celu ograniczenie gwałtownych ruchów po odzyskaniu przyczepności
-        yaw_damping_coefficient = 1500.0
-        yaw_damping_torque = -yaw_damping_coefficient * self.yaw_rate
+            # Naturalne tłumienie ruchu obrotowego (Yaw Damping)
+            # Ma na celu ograniczenie gwałtownych ruchów po odzyskaniu przyczepności
+            yaw_damping_coefficient = 1500.0
+            yaw_damping_torque = -yaw_damping_coefficient * self.yaw_rate
 
-        # Przyspieszenie kątowe powiększone o moment tłumiący
-        yaw_acceleration = (self.l_f * F_yf * np.cos(delta) - self.l_r * F_yr + yaw_damping_torque) / self.I_z
+            # Przyspieszenie kątowe powiększone o moment tłumiący
+            yaw_acceleration = (self.l_f * F_yf * np.cos(delta) - self.l_r * F_yr + yaw_damping_torque) / self.I_z
 
-        # Całkowanie (Euler) - aktualizacja prędkości
-        self.v_x += a_x * dt
-        self.v_y += a_y * dt
-        self.yaw_rate += yaw_acceleration * dt
+            # Całkowanie (Euler) - aktualizacja prędkości
+            self.v_x += a_x * dt
+            self.v_y += a_y * dt
+            self.yaw_rate += yaw_acceleration * dt
 
         # Aktualizacja pozycji globalnej
         # Transformacja z układu lokalnego auta (v_x, v_y) na globalny (X, Y)

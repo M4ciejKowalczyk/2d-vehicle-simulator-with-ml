@@ -117,7 +117,69 @@ class PygameViewer:
                 self.screen.blit(text_surface, (20, y_offset))
                 y_offset += 22
 
-        pygame.display.flip()
+        #pygame.display.flip()
+
+    def draw_input_telemetry(self, throttle, steering):
+        """
+        Rysuje paski (HUD) oraz dokładne wartości liczbowe wejść z kontrolera/klawiatury.
+        """
+        # --- Ustawienia wyglądu ---
+        bar_width = 150
+        bar_height = 20
+        x_base = 20  # Odległość od lewej krawędzi okna
+        y_base = self.height - 80  # Odległość od dolnej krawędzi okna
+
+        # Kolory
+        bg_color = (50, 50, 50)  # Ciemnoszary tło paska
+        center_color = (255, 255, 255)  # Biała linia środkowa
+        steer_color = (0, 150, 255)  # Niebieski dla kierownicy
+        gas_color = (50, 255, 50)  # Zielony dla gazu
+        brake_color = (255, 50, 50)  # Czerwony dla hamulca/wstecznego
+
+        # --- PASEK KIEROWNICY (STEERING) ---
+        pygame.draw.rect(self.screen, bg_color, (x_base, y_base, bar_width, bar_height))
+        # Rysowanie wypełnienia (skręt)
+        steer_x_center = x_base + bar_width // 2
+        steer_fill_width = int(abs(steering) * (bar_width // 2))
+
+        if steering < 0:  # Skręt w lewo
+            pygame.draw.rect(self.screen, steer_color,
+                             (steer_x_center - steer_fill_width, y_base, steer_fill_width, bar_height))
+        elif steering > 0:  # Skręt w prawo
+            pygame.draw.rect(self.screen, steer_color, (steer_x_center, y_base, steer_fill_width, bar_height))
+
+        # Linia środkowa
+        pygame.draw.line(self.screen, center_color, (steer_x_center, y_base), (steer_x_center, y_base + bar_height), 2)
+
+        # PODPIS I WARTOŚĆ LICZBOWA (ZMIANA TUTAJ)
+        if hasattr(self, 'font'):
+            # Formatowanie :+.2f dodaje zawsze + lub - oraz 2 miejsca po przecinku (np. +0.50, -1.00)
+            steer_str = f"STEER: {steering:+.2f}"
+            steer_text = self.font.render(steer_str, True, (200, 200, 200))
+            self.screen.blit(steer_text, (x_base + bar_width + 15, y_base))
+
+        # --- PASEK GAZU / HAMULCA (THROTTLE) ---
+        y_throttle = y_base + 35
+        pygame.draw.rect(self.screen, bg_color, (x_base, y_throttle, bar_width, bar_height))
+
+        # Rysowanie wypełnienia (przyspieszenie)
+        throttle_x_center = x_base + bar_width // 2
+        throttle_fill_width = int(abs(throttle) * (bar_width // 2))
+
+        if throttle < 0:  # Hamulec / Wsteczny (rysujemy w lewo od środka)
+            pygame.draw.rect(self.screen, brake_color,
+                             (throttle_x_center - throttle_fill_width, y_throttle, throttle_fill_width, bar_height))
+        elif throttle > 0:  # Gaz (rysujemy w prawo od środka)
+            pygame.draw.rect(self.screen, gas_color, (throttle_x_center, y_throttle, throttle_fill_width, bar_height))
+
+        # Linia środkowa
+        pygame.draw.line(self.screen, center_color, (throttle_x_center, y_throttle),
+                         (throttle_x_center, y_throttle + bar_height), 2)
+
+        if hasattr(self, 'font'):
+            throttle_str = f"MOTOR: {throttle:+.2f}"
+            throttle_text = self.font.render(throttle_str, True, (200, 200, 200))
+            self.screen.blit(throttle_text, (x_base + bar_width + 15, y_throttle))
 
 
 
