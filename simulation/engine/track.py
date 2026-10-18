@@ -1,41 +1,79 @@
+from dataclasses import dataclass
 import numpy as np
 from PIL import Image
 import os
 
+@dataclass
+class SurfacePhysics:
+    name: str
+    mu: float        # Współczynnik tarcia (przyczepność)
+    C_rr: float      # Współczynnik oporu toczenia
+    color_rgb: tuple # Kolor na mapie (R, G, B)
+
+SURFACE_CONFIG = {
+    0: SurfacePhysics(name="Asphalt", mu=15.0, C_rr=0.015, color_rgb=(100, 100, 100)), # Szary
+    1: SurfacePhysics(name="Grass",   mu=6.0,  C_rr=0.500, color_rgb=(34, 139, 34)),   # Zielony
+    2: SurfacePhysics(name="Ice",     mu=2.0,  C_rr=0.005, color_rgb=(200, 240, 255))  # Jasnoniebieski
+}
+
+DEFAULT_SURFACE_ID = 0
+
+@dataclass
+class TerrainState:
+    """Reprezentuje fizyczny stan podłoża w konkretnym punkcie mapy."""
+    mu: float        # Przyczepność
+    C_rr: float      # Opór toczenia
+    grad_x: float    # Nachylenie wschód-zachód (m/m)
+    grad_y: float    # Nachylenie północ-południe (m/m)
+
+
 class Track:
-    def __init__(self, image_path, ppm=10):
+    def __init__(self, image_path, heightmap_img_path=None, ppm=10, max_height=15.0):
         self.ppm = ppm
+        self.surface_config = SURFACE_CONFIG
 
-        if not os.path.exists(image_path):
-            raise FileNotFoundError(f"Nie znaleziono pliku trasy: {image_path}")
+        # Wczytanie obrazu RGB
+        # Ważne: używamy formatu bezstratnego jak PNG. JPEG może lekko zmieniać kolory (artefakty).
+        img = Image.open(image_path).convert('RGB')
+        img_array = np.array(img)
 
-        # Wczytanie obrazu i konwersja do skali szarości
-        img = Image.open(image_path).convert('L')
+        self.height = img_array.shape[0]
+        self.width = img_array.shape[1]
 
-        # Konwersja na macierz NumPy - robimy transpozycję, bo domyślne indeksowanie w np to [y, x]
-        img_array = np.array(img).T
+        # Utworzenie mapy ID nawierzchni (wypełniona domyślnym ID)
+        self.surface_map = np.full((self.height, self.width), DEFAULT_SURFACE_ID, dtype=np.uint8)
 
-        self.grid_w, self.grid_h = img_array.shape
+        for surface_id, physics in self.surface_config.items():
+            # Szukamy pikseli, gdzie R, G i B zgadzają się z konfiguracją
+            mask = np.all(img_array == physics.color_rgb, axis=-1)
+            self.surface_map[mask] = surface_id
 
-        self.width_m = self.grid_w / self.ppm
-        self.height_m = self.grid_h / self.ppm
+        if heightmap_img_path:
+            # Wczytujemy obraz w skali szarości ('L') i skalujemy 0-255 do 0-1
+            raw_height = np.array(Image.open(heightmap_img_path).convert('L'), dtype=np.float32) / 255.0
+            self.height_map = raw_height * max_height
 
-        self.grid = np.zeros_like(img_array, dtype=np.uint8)
+            # np.gradient oblicza pochodne dla każdego piksela.
+            # Dzielimy przez (1/ppm), aby uzyskać rzeczywisty spadek w metrach na metr.
+            self.grad_y, self.grad_x = np.gradient(self.height_map, 1 / self.ppm, 1 / self.ppm)
+        else:
+            self.height_map = np.zeros((self.height, self.width))
+            self.grad_x = np.zeros((self.height, self.width))
+            self.grad_y = np.zeros((self.height, self.width))
 
-        # Jasne piksele oznaczamy jako ściany (1)
-        # Ciemne pozostają drogą (0)
-        # W przyszłości należy poprawić to rozwiązanie
-        self.grid[img_array >= 122] = 1
+    def get_terrain_physics(self, x, y) -> TerrainState:
+        px = int(x * self.ppm)
+        py = int(y * self.ppm)
 
-    def is_collision(self, corners):
-        for x, y in corners:
-            gx = int(x * self.ppm)
-            gy = int(y * self.ppm)
+        px = np.clip(px, 0, self.width - 1)
+        py = np.clip(py, 0, self.height - 1)
 
-            if gx<0 or gy<0 or gx>=self.grid_w or gy>=self.grid_h:
-                return True
+        # Odczyt materiału
+        surface_id = self.surface_map[py, px]
+        physics = self.surface_config[surface_id]
 
-            if self.grid[gx, gy] == 1:
-                return True
+        # Odczyt gradientów (nachylenia)
+        g_x = self.grad_x[py, px]
+        g_y = self.grad_y[py, px]
 
-        return False
+        return TerrainState(mu=physics.mu, C_rr=physics.C_rr, grad_x=g_x, grad_y=g_y)

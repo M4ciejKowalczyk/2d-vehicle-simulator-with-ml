@@ -21,12 +21,11 @@ class HumanInput:
         sign = 1 if value > 0 else -1
         linear_steer = (abs(value) - self.deadzone) / (1.0 - self.deadzone)
 
-        # 2. Nałożenie krzywej (np. potęgowanie do sześcianu)
         # Wartość 0.5 (połowa skrętu) zmieni się na 0.125 (bardzo lekki skręt)
         # Wartość 1.0 pozostanie 1.0 (maksymalny skręt)
         curved_steer = linear_steer ** 2
 
-        # 3. Przywrócenie znaku (lewo/prawo)
+        # Przywrócenie znaku (lewo/prawo)
         return sign * curved_steer
 
 
@@ -38,10 +37,10 @@ class HumanInput:
             steer_axis = self.joystick.get_axis(0)
             steering = self.apply_deadzone(steer_axis)
 
-            accel_axis = self.joystick.get_axis(4)
-            throttle = -accel_axis
+            accel_axis = self.joystick.get_axis(3)
+            throttle = -self.apply_deadzone(accel_axis)
 
-            if self.joystick.get_button(0) or self.joystick.get_button(2):  # 'B'/'X' lub 'Kółko'/'Kwadrat'
+            if self.joystick.get_button(0) or self.joystick.get_button(2):
                 throttle = -1.0
 
         keys = pygame.key.get_pressed()

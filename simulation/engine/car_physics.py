@@ -108,9 +108,24 @@ class DynamicCar:
         self.alpha_f = 0.0
         self.alpha_r = 0.0
 
-    def step(self, throttle, steering, dt=0.05):
+    def step(self, throttle, steering, track_object, dt=0.05):
         if self.crashed:
             return
+
+        terrain = track_object.get_terrain_physics(self.x, self.y)
+
+        self.mu_f = terrain.mu
+        self.mu_r = terrain.mu
+        self.C_rr = terrain.C_rr
+
+        # OBLICZANIE SIŁY GRAWITACJI OD NACHYLENIA (wzdłuż osi globalnych X, Y)
+        # Gradient wyznacza, jak stromo jest w danej osi.
+        F_gravity_X = -self.m * self.gravity * terrain.grad_x
+        F_gravity_Y = -self.m * self.gravity * terrain.grad_y
+
+        # Transformacja wektora grawitacji na układ LOKALNY samochodu
+        F_gravity_longitudinal = F_gravity_X * np.cos(self.heading) + F_gravity_Y * np.sin(self.heading)
+        F_gravity_lateral = -F_gravity_X * np.sin(self.heading) + F_gravity_Y * np.cos(self.heading)
 
         # OBLICZANIE OPORÓW RUCHU
         # Opór powietrza (zawsze działa w stronę przeciwną do ruchu)
@@ -140,7 +155,7 @@ class DynamicCar:
                 F_longitudinal = throttle * (self.max_engine_force / 2)
 
         # SUMOWANIE SIŁ WZDŁUŻNYCH
-        F_x = F_longitudinal - F_drag - F_roll
+        F_x = F_longitudinal - F_drag - F_roll + F_gravity_longitudinal
 
         # Opory nie mogą "pchać" stojącego auta do tyłu
         if throttle == 0 and abs(self.v_x) < 0.2:
@@ -178,7 +193,6 @@ class DynamicCar:
 
         else:
             # MODEL DYNAMICZNY (dla v_x >= 2.0 m/s)
-
             # Obliczanie kątów znoszenia opon (Slip Angles: alfa_f, alfa_r)
             # Zabezpieczenie przed dzieleniem przez zero
             vx_safe = self.v_x if abs(self.v_x) > 0.1 else 0.1 * np.sign(self.v_x)
@@ -212,7 +226,7 @@ class DynamicCar:
             # Przyspieszenie kątowe (Moment obrotowy dzielony przez moment bezwładności)
             # Przyspieszenia z uwzględnieniem sił odśrodkowych
             a_x = acceleration + self.v_y * self.yaw_rate
-            a_y = (F_yf * np.cos(delta) + F_yr) / self.m - self.v_x * self.yaw_rate
+            a_y = (F_yf * np.cos(delta) + F_yr + F_gravity_lateral) / self.m - self.v_x * self.yaw_rate
 
             # Naturalne tłumienie ruchu obrotowego (Yaw Damping)
             # Ma na celu ograniczenie gwałtownych ruchów po odzyskaniu przyczepności

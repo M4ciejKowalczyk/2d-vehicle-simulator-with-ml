@@ -14,13 +14,48 @@ class PygameViewer:
         self.font = pygame.font.SysFont("Arial", 20)
         self.telemetry_font = pygame.font.SysFont(None, 24)
 
-    def generate_track_surface(self, track_grid):
-        color_map = np.zeros((track_grid.shape[0], track_grid.shape[1], 3), dtype=np.uint8)
-        color_map[track_grid == 0] = [100, 100, 100] # Asfalt
-        color_map[track_grid == 1] = [34, 139, 34] # Trawa
+    def generate_track_surface(self, track):
+        # Pobieramy wymiary mapy
+        height, width = track.surface_map.shape
 
-        surface = pygame.surfarray.make_surface(color_map)
-        return surface
+        # Tworzymy pustą mapę RGB
+        color_map = np.zeros((height, width, 3), dtype=np.uint8)
+
+        # Pętla po konfiguracji nawierzchni (Asfalt, Trawa, Lód, itp.)
+        color_map = np.zeros((height, width, 3), dtype=np.float32)
+        for surface_id, physics in track.surface_config.items():
+            color_map[track.surface_map == surface_id] = physics.color_rgb
+
+        if np.any(track.grad_x) or np.any(track.grad_y):
+            # Używamy surowych gradientów i przeskalowujemy je dla lepszego efektu wizualnego
+            elevation_scale = 5.0
+            dx = track.grad_x * elevation_scale
+            dy = track.grad_y * elevation_scale
+
+            # Wektory normalne (zwrócone w górę prostopadle do zbocza)
+            magnitude = np.sqrt(dx ** 2 + dy ** 2 + 1.0)
+            Nx = -dx / magnitude
+            Ny = -dy / magnitude
+            Nz = 1.0 / magnitude
+
+            # Wirtualne Słońce [X, Y, Z]
+            light_vector = np.array([-1.0, -1.0, 1.5])
+            light_vector = light_vector / np.linalg.norm(light_vector)
+
+            # Iloczyn skalarny (jak bardzo słońce pada na zbocze)
+            illumination = Nx * light_vector[0] + Ny * light_vector[1] + Nz * light_vector[2]
+
+            # Ograniczamy oświetlenie (0.4 to głęboki cień, 1.2 to jasne słońce)
+            illumination = np.clip(illumination, 0.4, 1.2)
+
+            # Mnożymy kolory przez światło
+            color_map = color_map * illumination[..., np.newaxis]
+
+            # Konwersja i formatowanie dla Pygame
+        color_map = np.clip(color_map, 0, 255).astype(np.uint8)
+        pygame_color_map = np.transpose(color_map, (1, 0, 2))
+
+        return pygame.surfarray.make_surface(pygame_color_map)
 
     def render(self, car_x, car_y, car_heading, car_length, car_width, track_surface, steering_angle = 0.0, offtrack=False, telemetry=None):
         self.screen.blit(track_surface, (0,0))
@@ -57,7 +92,7 @@ class PygameViewer:
         body_color = (80, 80, 80) if offtrack else (200, 50, 50)
         pygame.draw.rect(car_surface, body_color, body_rect, border_radius=4)  # border_radius dodaje lekko zaokrąglone rogi
 
-        # BParametry Kół
+        # Parametry Kół
         wheel_len = int(0.7 * self.ppm)
         wheel_wid = int(0.25 * self.ppm)
         wheel_color = (15, 15, 15)  # Ciemnoszary/Czarny
@@ -155,7 +190,7 @@ class PygameViewer:
         if hasattr(self, 'font'):
             # Formatowanie :+.2f dodaje zawsze + lub - oraz 2 miejsca po przecinku (np. +0.50, -1.00)
             steer_str = f"STEER: {steering:+.2f}"
-            steer_text = self.font.render(steer_str, True, (200, 200, 200))
+            steer_text = self.font.render(steer_str, True, (255, 0, 0))
             self.screen.blit(steer_text, (x_base + bar_width + 15, y_base))
 
         # --- PASEK GAZU / HAMULCA (THROTTLE) ---
@@ -178,7 +213,7 @@ class PygameViewer:
 
         if hasattr(self, 'font'):
             throttle_str = f"MOTOR: {throttle:+.2f}"
-            throttle_text = self.font.render(throttle_str, True, (200, 200, 200))
+            throttle_text = self.font.render(throttle_str, True, (255, 0, 0))
             self.screen.blit(throttle_text, (x_base + bar_width + 15, y_throttle))
 
 
