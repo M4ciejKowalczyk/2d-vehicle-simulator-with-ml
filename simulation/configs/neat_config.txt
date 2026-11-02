@@ -1,0 +1,80 @@
+[NEAT]
+fitness_criterion     = max
+fitness_threshold     = 2000.0
+pop_size              = 60
+reset_on_extinction   = False
+no_fitness_termination = False
+
+[DefaultGenome]
+# Parametry funkcji aktywacji
+activation_default      = tanh
+activation_mutate_rate  = 0.05
+activation_options      = tanh relu clamped
+
+# Parametry agregacji sygnałów
+aggregation_default     = sum
+aggregation_mutate_rate = 0.0
+aggregation_options     = sum
+
+# Bias neuronów
+bias_init_mean          = 0.0
+bias_init_stdev         = 1.0
+bias_init_type          = gaussian
+bias_max_value          = 10.0
+bias_min_value          = -10.0
+bias_mutate_power       = 0.5
+bias_mutate_rate        = 0.7
+bias_replace_rate       = 0.1
+
+# Parametry kompatybilności gatunków (Speciation)
+compatibility_disjoint_coefficient = 1.0
+compatibility_weight_coefficient   = 0.5
+
+# Prawdopodobieństwa dodawania/usuwania połączeń i węzłów
+conn_add_prob           = 0.3
+conn_delete_prob        = 0.2
+node_add_prob           = 0.15
+node_delete_prob        = 0.1
+
+# Włączanie/wyłączanie połączeń
+enabled_default         = True
+enabled_mutate_rate     = 0.02
+enabled_rate_to_true_add  = 0.0
+enabled_rate_to_false_add = 0.0
+
+# Struktura sieci: 28 wejść (23 HybridSensor + 5 stan auta), 2 wyjścia (throttle, steering)
+feed_forward            = True
+initial_connection      = partial_direct 0.5
+num_hidden              = 0
+num_inputs              = 28
+num_outputs             = 2
+
+# Odpowiedź neuronu (mnożnik)
+response_init_mean      = 1.0
+response_init_stdev     = 0.0
+response_max_value      = 10.0
+response_min_value      = -10.0
+response_mutate_power   = 0.0
+response_mutate_rate    = 0.0
+response_replace_rate   = 0.0
+
+# Wagi połączeń
+weight_init_mean        = 0.0
+weight_init_stdev       = 1.0
+weight_max_value        = 10.0
+weight_min_value        = -10.0
+weight_mutate_power     = 0.5
+weight_mutate_rate      = 0.8
+weight_replace_rate     = 0.1
+
+[DefaultSpeciesSet]
+compatibility_threshold = 3.0
+
+[DefaultStagnation]
+species_fitness_func = max
+max_stagnation       = 15
+species_elitism      = 2
+
+[DefaultReproduction]
+elitism            = 3
+survival_threshold = 0.2

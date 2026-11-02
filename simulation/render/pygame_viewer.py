@@ -58,8 +58,6 @@ class PygameViewer:
         return pygame.surfarray.make_surface(pygame_color_map)
 
     def render(self, car_x, car_y, car_heading, car_length, car_width, track_surface, steering_angle = 0.0, offtrack=False, telemetry=None):
-        self.screen.blit(track_surface, (0,0))
-
         # Pozycja auta w pikselach
         world_px_x = int(car_x * self.ppm)
         world_px_y = int(car_y * self.ppm)
@@ -216,7 +214,68 @@ class PygameViewer:
             throttle_text = self.font.render(throttle_str, True, (255, 0, 0))
             self.screen.blit(throttle_text, (x_base + bar_width + 15, y_throttle))
 
+    def draw_sensors(self, car_x: float, car_y: float, sensor_reading):
+        """
+        Wizualizuje promienie LIDARu oraz punktowe sondy terenowe (Lookahead Probes).
+        Wywołuj po viewer.render(), a przed pygame.display.flip().
+        """
+        world_px_x = int(car_x * self.ppm)
+        world_px_y = int(car_y * self.ppm)
+        offset_x = (self.width // 2) - world_px_x
+        offset_y = (self.height // 2) - world_px_y
 
+        car_screen_pos = (self.width // 2, self.height // 2)
+
+        # 1. Rysowanie promieni LIDARu
+        for i in range(len(sensor_reading.ray_endpoints)):
+            end_x, end_y = sensor_reading.ray_endpoints[i]
+            hit = sensor_reading.ray_hits[i]
+
+            end_screen_x = int(end_x * self.ppm) + offset_x
+            end_screen_y = int(end_y * self.ppm) + offset_y
+
+            # Zielony promień, jeśli czysto; żółto-pomarańczowy, jeśli wykryto blisko granicę
+            dist_norm = sensor_reading.lidar_distances[i]
+            ray_color = (
+                int(255 * (1.0 - dist_norm)),
+                int(220 * dist_norm),
+                50
+            )
+            pygame.draw.line(self.screen, ray_color, car_screen_pos, (end_screen_x, end_screen_y), 1)
+
+            # Czerwony punkt w miejscu przecięcia z krawędzią toru
+            if hit:
+                pygame.draw.circle(self.screen, (255, 40, 40), (end_screen_x, end_screen_y), 4)
+
+        # 2. Rysowanie Sond Terenowych (Lookahead Probes)
+        for i in range(len(sensor_reading.probe_coords)):
+            px, py = sensor_reading.probe_coords[i]
+            raw_mu = sensor_reading.probe_raw_mu[i]
+            slope_norm = sensor_reading.probe_slope[i]
+
+            screen_px = int(px * self.ppm) + offset_x
+            screen_py = int(py * self.ppm) + offset_y
+
+            # Kolor wypełnienia sondy zależy od przyczepności (mu):
+            # Lód (mu <= 3) -> Jasnoniebieski, Trawa (mu <= 8) -> Zielony, Asfalt ->Biały
+            if raw_mu <= 3.0:
+                fill_color = (0, 220, 255)
+            elif raw_mu <= 8.0:
+                fill_color = (50, 200, 50)
+            else:
+                fill_color = (240, 240, 240)
+
+            # Kolor obwódki informuje o nachyleniu względem auta:
+            # Czerwona obwódka = pod górkę, Niebieska = z górki, Czarna = płasko
+            if slope_norm > 0.05:
+                border_color = (255, 60, 60)
+            elif slope_norm < -0.05:
+                border_color = (60, 100, 255)
+            else:
+                border_color = (20, 20, 20)
+
+            pygame.draw.circle(self.screen, fill_color, (screen_px, screen_py), 5)
+            pygame.draw.circle(self.screen, border_color, (screen_px, screen_py), 5, 2)
 
     def close(self):
         pygame.quit()

@@ -77,3 +77,26 @@ class Track:
         g_y = self.grad_y[py, px]
 
         return TerrainState(mu=physics.mu, C_rr=physics.C_rr, grad_x=g_x, grad_y=g_y)
+
+    def get_surface_id(self, x: float, y: float) -> int:
+        """Zwraca ID nawierzchni w punkcie (x, y) w metrach."""
+        px = int(x * self.ppm)
+        py = int(y * self.ppm)
+        if px < 0 or px >= self.width or py < 0 or py >= self.height:
+            return 1  # Poza mapą traktujemy jak trawę (offtrack)
+        return int(self.surface_map[py, px])
+
+    def is_offtrack(self, corners, offtrack_surface_ids=(1,), min_wheels_off=2) -> bool:
+        """
+        Sprawdza, czy pojazd wypadł z trasy na podstawie współrzędnych narożników.
+        :param corners: Lista 4 krotek (x, y) z car.get_corners()
+        :param offtrack_surface_ids: Krotka ID nawierzchni uznawanych za poza torem (domyślnie 1 = Grass)
+        :param min_wheels_off: Ile narożników musi wyjechać poza tor, by uznać offtrack (np. 2 lub 4)
+        """
+        wheels_off = 0
+        for cx, cy in corners:
+            if self.get_surface_id(cx, cy) in offtrack_surface_ids:
+                wheels_off += 1
+                if wheels_off >= min_wheels_off:
+                    return True
+        return False
