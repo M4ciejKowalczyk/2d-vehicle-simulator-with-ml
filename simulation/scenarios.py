@@ -1,0 +1,60 @@
+"""
+Wspólne definicje tras (scenariuszy) dla treningu i ewaluacji.
+
+Dzięki temu PPO, NEAT i skrypt ewaluacji korzystają z tych samych map
+i tego samego punktu startowego (linia startu = spawn_point).
+"""
+from __future__ import annotations
+
+import dataclasses
+import os
+from typing import Optional, Tuple
+
+from simulation.engine.track import Track
+from simulation.envs.car_env import CarEnv
+
+ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+
+
+@dataclasses.dataclass(frozen=True)
+class Scenario:
+    image: str
+    spawn: Tuple[float, float, float]  # (x [m], y [m], heading [rad])
+    heightmap: Optional[str] = None
+    max_height: float = 15.0
+    ppm: int = 10
+
+
+SCENARIOS = {
+    # Trasa referencyjna (ta sama, na której trenowany był NEAT)
+    "track_02": Scenario(image="track_02.png", spawn=(40.0, 60.0, 1.57)),
+    # Pierścień ze wzniesieniami
+    "test_track_g": Scenario(image="test_track_g.png", spawn=(15.0, 50.0, 1.57),
+                             heightmap="test_heightmap_g.png", max_height=50.0),
+    # Szeroka pętla z dużymi strefami lodu
+    "test_track_ice": Scenario(image="test_track_ice.png", spawn=(9.0, 50.0, 1.57)),
+}
+
+
+def make_track(name: str, mu_scale: float = 1.0) -> Track:
+    """Wczytuje tor. mu_scale < 1 obniża przyczepność wszystkich nawierzchni (test zmiennej trakcji)."""
+    sc = SCENARIOS[name]
+    track = Track(
+        image_path=os.path.join(ASSETS_DIR, sc.image),
+        heightmap_img_path=os.path.join(ASSETS_DIR, sc.heightmap) if sc.heightmap else None,
+        ppm=sc.ppm,
+        max_height=sc.max_height,
+    )
+    if mu_scale != 1.0:
+        # Kopia konfiguracji tylko dla tego toru (SURFACE_CONFIG pozostaje bez zmian)
+        track.surface_config = {
+            k: dataclasses.replace(v, mu=v.mu * mu_scale) for k, v in track.surface_config.items()
+        }
+    return track
+
+
+def make_env(name: str, track: Optional[Track] = None, mu_scale: float = 1.0, **env_kwargs) -> CarEnv:
+    """Tworzy CarEnv dla scenariusza (spawn_point brany ze scenariusza)."""
+    if track is None:
+        track = make_track(name, mu_scale=mu_scale)
+    return CarEnv(track=track, spawn_point=SCENARIOS[name].spawn, **env_kwargs)

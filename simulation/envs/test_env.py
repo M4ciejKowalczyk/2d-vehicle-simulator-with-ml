@@ -16,7 +16,8 @@ def main():
     )
 
     print("2. Walidacja zgodności ze standardem Gymnasium (check_env)...")
-    env = CarEnv(track=track, render_mode=None)
+    # Spawn na torze (domyślny (15, 30) leżał na trawie, przez co każdy epizod kończył się po 1 kroku)
+    env = CarEnv(track=track, spawn_point=(15.0, 50.0, 1.57), render_mode=None)
     check_env(env, skip_render_check=True)
     print("   [OK] Środowisko przeszło walidację Gymnasium bez błędów!")
 

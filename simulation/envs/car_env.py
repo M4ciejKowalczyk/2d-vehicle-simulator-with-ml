@@ -1,4 +1,6 @@
 import math
+import os
+import warnings
 import numpy as np
 import gymnasium as gym
 from gymnasium import spaces
@@ -7,6 +9,7 @@ from typing import Optional, Tuple, Dict, Any
 from simulation.engine.car_physics import DynamicCar
 from simulation.engine.track import Track
 from simulation.engine.sensors import Sensor
+from simulation.engine.progress import TrackProgress
 
 class CarEnv(gym.Env):
     metadata = {'render_modes': ['human'], "render_fps": 50}
@@ -29,6 +32,7 @@ class CarEnv(gym.Env):
         min_wheels_off: int = 2,
         render_mode: str | None = None,
         randomize_spawn: bool = False,
+        reward_mode: str = "progress",
     ):
         """
         :param track: Ziniacjalizowany obiekt klasy Track (współdzielony między środowiskami).
@@ -41,6 +45,8 @@ class CarEnv(gym.Env):
         :param min_wheels_off: Ile kół musi znaleźć się poza torem, by zakończyć epizod.
         :param render_mode: "human" dla podglądu w Pygame lub None dla szybkiego treningu.
         :param randomize_spawn: Czy dodawać drobny szum do pozycji/kąta na starcie (zapobiega overfittingowi).
+        :param reward_mode: "progress" - nagroda za postęp wzdłuż toru (odległość geodezyjna od linii startu),
+                            "distance" - nagroda za drogę przebytą wzdłuż osi auta (wersja pierwotna).
         """
         self.track = track
         self.base_spawn = spawn_point
@@ -52,6 +58,19 @@ class CarEnv(gym.Env):
         self.min_wheels_off = min_wheels_off
         self.render_mode = render_mode
         self.randomize_spawn = randomize_spawn
+
+        # Mapa postępu wzdłuż toru (okrążenia, czas okrążenia, nagroda za postęp).
+        # Linia startu przechodzi przez spawn_point prostopadle do kierunku startowego.
+        try:
+            self.progress = TrackProgress.for_track(track, spawn_point, offtrack_surface_ids)
+        except ValueError as e:
+            self.progress = None
+            if reward_mode == "progress":
+                warnings.warn(f"Brak mapy postępu ({e}). Używam reward_mode='distance'.")
+                reward_mode = "distance"
+        if reward_mode not in ("progress", "distance"):
+            raise ValueError(f"Nieznany reward_mode: {reward_mode}")
+        self.reward_mode = reward_mode
 
         # --- PRZESTRZEŃ AKCJI: [throttle, steering] w zakresie [-1.0, 1.0] ---
         # TODO rozdzielić throttle i brake
@@ -78,6 +97,7 @@ class CarEnv(gym.Env):
         self.low_speed_timer = 0.0
         self.prev_action = np.zeros(2, dtype=np.float32)
         self.total_distance = 0.0
+        self._reset_progress_state()
 
         # Leniwa inicjalizacja wizualizacji (tylko gdy potrzebna)
         self.viewer = None
@@ -104,6 +124,7 @@ class CarEnv(gym.Env):
         self.low_speed_timer = 0.0
         self.prev_action = np.zeros(2, dtype=np.float32)
         self.total_distance = 0.0
+        self._reset_progress_state()
 
         obs = self._get_observation()
         info = self._get_info(offtrack=False)
@@ -137,6 +158,8 @@ class CarEnv(gym.Env):
                 break
 
         self.total_distance += step_distance
+        self.sim_time += self.dt * self.frame_skip
+        progress_delta = self._update_progress()
 
         # Aktualizacja licznika bezruchu (Anti-Stuck)
         total_speed = math.hypot(self.car.v_x, self.car.v_y)
@@ -152,8 +175,13 @@ class CarEnv(gym.Env):
         # TODO opracować lepszą funkcję nagrody
         reward = 0.0
 
-        # 1. Główna nagroda za postęp wzdłuż osi auta (w metrach)
-        reward += step_distance * 1.0
+        # 1. Główna nagroda za postęp (w metrach)
+        if self.reward_mode == "progress":
+            # postęp wzdłuż toru: jazda w kółko lub pod prąd nie jest nagradzana
+            reward += progress_delta * 1.0
+        else:
+            # droga wzdłuż osi auta (wersja pierwotna)
+            reward += step_distance * 1.0
 
         # 2. Lekka kara za nadmierny uślizg boczny (promuje kontrolowaną jazdę)
         slip_penalty = abs(self.car.v_y) * 0.02 * effective_dt
@@ -187,6 +215,37 @@ class CarEnv(gym.Env):
         return obs, float(reward), terminated, truncated, info
 
 
+
+    def _reset_progress_state(self):
+        self.sim_time = 0.0
+        self.track_progress = 0.0  # skumulowany postęp wzdłuż toru [m] (netto, cofanie odejmuje)
+        self.laps = 0
+        self.lap_times = []
+        self._lap_start_time = 0.0
+        self._last_track_pos = float("nan")
+        if self.progress is not None and self.car is not None:
+            self._last_track_pos = self.progress.at(self.car.x, self.car.y)
+
+    def _update_progress(self) -> float:
+        """Aktualizuje postęp wzdłuż toru i licznik okrążeń. Zwraca przyrost postępu [m]."""
+        if self.progress is None:
+            return 0.0
+        pos = self.progress.at(self.car.x, self.car.y)
+        if not math.isfinite(pos):
+            return 0.0  # poza mapą postępu (np. trawa) - brak przyrostu
+        if not math.isfinite(self._last_track_pos):
+            self._last_track_pos = pos
+            return 0.0
+        delta = self.progress.wrap_delta(pos, self._last_track_pos)
+        self._last_track_pos = pos
+        self.track_progress += delta
+
+        # Okrążenie zaliczone, gdy postęp netto przekroczy kolejną wielokrotność długości okrążenia
+        while self.track_progress >= (self.laps + 1) * self.progress.lap_length:
+            self.laps += 1
+            self.lap_times.append(self.sim_time - self._lap_start_time)
+            self._lap_start_time = self.sim_time
+        return delta
 
     def _get_observation(self) -> np.ndarray:
         # 1. Skan z czujników zewnętrznych (23 cechy)
@@ -225,7 +284,12 @@ class CarEnv(gym.Env):
             "v_y": self.car.v_y,
             "offtrack": offtrack,
             "stuck": stuck,
-            "steps": self.current_step
+            "steps": self.current_step,
+            "sim_time": self.sim_time,
+            "progress": self.track_progress,
+            "laps": self.laps,
+            "lap_times": list(self.lap_times),
+            "lap_length": self.progress.lap_length if self.progress is not None else float("nan"),
         }
 
     def render(self):
@@ -234,6 +298,8 @@ class CarEnv(gym.Env):
 
             # Leniwa inicjalizacja PygameViewer tylko wtedy, gdy faktycznie renderujemy
         if self.viewer is None:
+            # Bez tego SDL przechwytuje Ctrl+C i nie da się przerwać odtwarzania z terminala
+            os.environ.setdefault("SDL_NO_SIGNAL_HANDLERS", "1")
             import pygame
             from simulation.render.pygame_viewer import PygameViewer
             self.viewer = PygameViewer(pixels_per_meter=self.track.ppm)
@@ -253,6 +319,8 @@ class CarEnv(gym.Env):
             "V_x (m/s)": f"{self.car.v_x:>6.2f}",
             "V_y (m/s)": f"{self.car.v_y:>6.2f}",
             "Steer (deg)": f"{math.degrees(self.car.current_steering):>6.1f}",
+            "Progress (m)": f"{self.track_progress:>6.1f}",
+            "Laps": f"{self.laps:>6d}",
         }
 
         self.viewer.render(
