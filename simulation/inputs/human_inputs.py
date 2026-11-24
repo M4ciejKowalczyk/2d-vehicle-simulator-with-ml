@@ -30,28 +30,32 @@ class HumanInput:
 
 
     def get_inputs(self):
-        throttle = 0.0
+        """
+        Zwraca (skręt, gaz, hamulec): skręt w [-1, 1], gaz i hamulec w [0, 1].
+        Klawiatura: W/strzałka w górę = gaz, S/strzałka w dół = hamulec, A/D lub strzałki = skręt.
+        Kontroler: oś 0 = skręt, oś 3 dodatnia = gaz / ujemna = hamulec, przyciski 0 i 2 = hamulec.
+        """
         steering = 0.0
+        throttle = 0.0
+        brake = 0.0
 
         if self.joystick:
-            steer_axis = self.joystick.get_axis(0)
-            steering = self.apply_deadzone(steer_axis)
-
-            accel_axis = self.joystick.get_axis(3)
-            throttle = -self.apply_deadzone(accel_axis)
-
+            steering = self.apply_deadzone(self.joystick.get_axis(0))
+            accel = -self.apply_deadzone(self.joystick.get_axis(3))
+            throttle = max(0.0, accel)
+            brake = max(0.0, -accel)
             if self.joystick.get_button(0) or self.joystick.get_button(2):
-                throttle = -1.0
+                brake = 1.0
 
         keys = pygame.key.get_pressed()
         if keys[pygame.K_w] or keys[pygame.K_UP]:
             throttle = 1.0
-        elif keys[pygame.K_s] or keys[pygame.K_DOWN]:
-            throttle = -1.0
+        if keys[pygame.K_s] or keys[pygame.K_DOWN]:
+            brake = 1.0
 
         if keys[pygame.K_a] or keys[pygame.K_LEFT]:
             steering = -1.0
         elif keys[pygame.K_d] or keys[pygame.K_RIGHT]:
             steering = 1.0
 
-        return throttle, steering
+        return steering, throttle, brake

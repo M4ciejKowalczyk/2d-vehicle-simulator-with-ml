@@ -7,6 +7,7 @@ i tego samego punktu startowego (linia startu = spawn_point).
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 from typing import Optional, Tuple
 
@@ -28,12 +29,31 @@ class Scenario:
 SCENARIOS = {
     # Trasa referencyjna (ta sama, na której trenowany był NEAT)
     "track_02": Scenario(image="track_02.png", spawn=(40.0, 60.0, 1.57)),
+    # Trasa referencyjna z lokalnymi strefami: mokry asfalt i żwir w zakrętach, lód na prostej
+    # (ta sama geometria i linia startu co track_02; plik z simulation.track_generator zones)
+    "track_02_zones": Scenario(image="track_02_zones.png", spawn=(40.0, 60.0, 1.57)),
+    # Inna geometria (pętla z ciasnymi zakrętami), skala 0.2 m/px -> szerokość toru ~16 m
+    "track_01": Scenario(image="track_01.png", spawn=(24.6, 100.0, 1.57), ppm=5),
     # Pierścień ze wzniesieniami
     "test_track_g": Scenario(image="test_track_g.png", spawn=(15.0, 50.0, 1.57),
                              heightmap="test_heightmap_g.png", max_height=50.0),
     # Szeroka pętla z dużymi strefami lodu
     "test_track_ice": Scenario(image="test_track_ice.png", spawn=(9.0, 50.0, 1.57)),
 }
+
+
+def _register_generated() -> None:
+    """Dodaje trasy gen_*.png z pliku JSON obok (punkt startowy i skala) - patrz simulation/track_generator.py."""
+    for fname in sorted(os.listdir(ASSETS_DIR)):
+        name, ext = os.path.splitext(fname)
+        meta_path = os.path.join(ASSETS_DIR, name + ".json")
+        if ext == ".png" and name.startswith("gen_") and os.path.exists(meta_path):
+            with open(meta_path) as f:
+                meta = json.load(f)
+            SCENARIOS[name] = Scenario(image=fname, spawn=tuple(meta["spawn"]), ppm=int(meta.get("ppm", 10)))
+
+
+_register_generated()
 
 
 def make_track(name: str, mu_scale: float = 1.0) -> Track:

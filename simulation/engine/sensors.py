@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 import numpy as np
 
+from simulation.engine.track import MU_NORM
+
 @dataclass
 class SensorReading:
     # Dane dla sieci neuronowej (znormalizowane)
@@ -34,7 +36,7 @@ class Sensor:
         probe_angles_deg=(-20, 0, 20),
         probe_distances=(6.0, 15.0),
         offtrack_surface_ids=(1,),  # Domyślnie 1 = Grass (Trawa) stanowi granicę toru
-        max_mu=15.0,  # Do normalizacji współczynnika tarcia
+        max_mu=MU_NORM,  # Do normalizacji współczynnika tarcia (suchy asfalt = 1.0)
         max_slope=0.5  # Maksymalne spodziewane nachylenie (m/m) do normalizacji
     ):
         self.ray_angles_rel = np.radians(np.array(ray_angles_deg, dtype=np.float32))

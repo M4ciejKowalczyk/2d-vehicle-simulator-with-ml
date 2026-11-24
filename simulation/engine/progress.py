@@ -150,6 +150,22 @@ class TrackProgress:
         return delta
 
     # ------------------------------------------------------------------
+    def centerline(self, step_m: float = 2.0) -> np.ndarray:
+        """
+        Przybliżona linia środkowa toru: środki ciężkości komórek o postępie w [p, p + step_m).
+        Zwraca tablicę (N, 2) punktów [m] uporządkowanych w kierunku jazdy (wynik zapamiętywany).
+        """
+        cache = self.__dict__.setdefault("_centerline_cache", {})
+        if step_m not in cache:
+            pm = self.progress_map
+            pts = []
+            for p in np.arange(0.0, self.lap_length, step_m):
+                jy, jx = np.nonzero((pm >= p) & (pm < p + step_m))
+                if len(jx):
+                    pts.append(((jx.mean() + 0.5) * self.cell_size, (jy.mean() + 0.5) * self.cell_size))
+            cache[step_m] = np.array(pts)
+        return cache[step_m]
+
     @classmethod
     def for_track(cls, track, start, offtrack_surface_ids=(1,), cell_size=0.5) -> "TrackProgress":
         """Zwraca mapę postępu z pamięci podręcznej obiektu Track (liczona raz na proces)."""

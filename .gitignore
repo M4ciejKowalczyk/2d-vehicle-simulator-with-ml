@@ -1,5 +1,8 @@
 .idea/
 __pycache__/
 # logi TensorBoard i pliki tymczasowe treningu
-models/**/tb/
+**/tb/
 results/*.mp4
+# wyniki serii eksperymentów (duże; do repo wrzucać wybrane pliki ręcznie)
+experiments/**/models/**/monitor/
+experiments/**/models/**/history/

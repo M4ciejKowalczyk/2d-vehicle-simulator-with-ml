@@ -32,8 +32,10 @@ def main():
 
     for _ in range(num_steps):
         # Lekka preferencja jazdy do przodu podczas losowego testu
+        # Akcja [skręt, gaz, hamulec]; preferencja gazu nad hamulcem podczas losowego testu
         action = env.action_space.sample()
-        action[0] = np.clip(action[0] + 0.5, -1.0, 1.0)
+        action[1] = np.clip(action[1] + 0.5, -1.0, 1.0)
+        action[2] = np.clip(action[2] - 0.5, -1.0, 1.0)
 
         obs, reward, terminated, truncated, info = env.step(action)
         if terminated or truncated:
