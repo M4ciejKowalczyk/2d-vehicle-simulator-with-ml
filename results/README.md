@@ -1,3 +1,8 @@
+> **Uwaga (24.11.2026, gałąź `fizyka-pacejka`):** poniższe wyniki dotyczą poprzedniej fizyki (liniowa opona,
+> μ asfaltu = 15, akcja `[gaz, skręt]`). Po wprowadzeniu modelu Pacejki, realnych μ, koła tarcia, ABS/ASR
+> i akcji `[skręt, gaz, hamulec]` są nieaktualne; nowe wyniki: `python -m simulation.run_experiments`.
+> Okrążenie `track_02` przy μ = 1 trwa teraz ok. 30-40 s (wcześniej ~16 s), bo pojazd musi hamować przed zakrętami.
+
 # Wyniki wstępne (03.11.2026)
 
 Pierwsze porównanie PPO i NEAT na obecnej fizyce (liniowa opona z obcięciem do μ·F_z, μ asfaltu = 15).

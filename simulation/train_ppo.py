@@ -4,11 +4,12 @@ Trening i odtwarzanie agenta PPO (Stable-Baselines3) w środowisku CarEnv.
 Przykłady (uruchamiać z katalogu głównego repozytorium):
     python -m simulation.train_ppo --steps 1000000                 # trening na track_02
     python -m simulation.train_ppo --steps 1000000 --render-every 0  # bez podglądu
+    python -m simulation.train_ppo --scenario track_02 gen_01 gen_02 # trening na kilku trasach
     python -m simulation.train_ppo --play                           # odtworzenie najlepszego modelu
     tensorboard --logdir models/ppo_track_02/tb                     # wykresy (opcjonalnie)
 
-Wynik treningu (katalog models/ppo_<scenariusz>/):
-    best_model.zip   - model z najlepszą ewaluacją (postęp wzdłuż toru)
+Wynik treningu (katalog models/ppo_<scenariusze>/):
+    best_model.zip   - model z najlepszą ewaluacją (postęp wzdłuż toru, średnio na trasach treningowych)
     final_model.zip  - model po ostatnim kroku
     eval_log.csv     - ewaluacje w trakcie treningu (kroki, czas, postęp, okrążenia)
     monitor/*.csv    - wszystkie epizody treningowe (nagroda, długość, postęp)
@@ -26,19 +27,24 @@ import numpy as np
 
 from simulation.scenarios import SCENARIOS, make_env
 
-EP_INFO_KEYS = ("progress", "laps", "offtrack", "stuck")
+EP_INFO_KEYS = ("progress", "laps", "offtrack", "stuck", "wrong_way", "sliding_frac")
 
 
 # ---------------------------------------------------------------------------
 # Środowiska
 # ---------------------------------------------------------------------------
-def _env_factory(scenario: str, max_steps: int, randomize_spawn: bool, monitor_dir: str | None, rank: int):
+DEFAULT_ACTION_MODE = "separate"
+
+
+def _env_factory(scenario: str, max_steps: int, randomize_spawn: bool, monitor_dir: str | None, rank: int,
+                 action_mode: str = DEFAULT_ACTION_MODE, random_start: bool = False, mu_scale_range=None):
     """Zwraca funkcję tworzącą środowisko (wymagane przez SubprocVecEnv)."""
 
     def _init():
         from stable_baselines3.common.monitor import Monitor
 
-        env = make_env(scenario, max_episode_steps=max_steps, randomize_spawn=randomize_spawn)
+        env = make_env(scenario, max_episode_steps=max_steps, randomize_spawn=randomize_spawn,
+                       action_mode=action_mode, random_start=random_start, mu_scale_range=mu_scale_range)
         env.reset(seed=rank)
         if monitor_dir is not None:
             env = Monitor(env, os.path.join(monitor_dir, str(rank)), info_keywords=EP_INFO_KEYS)
@@ -75,7 +81,7 @@ def make_callbacks(args, save_dir: str):
         def _on_rollout_end(self) -> None:
             buf = self.model.ep_info_buffer
             if buf:
-                for key in ("progress", "laps", "offtrack"):
+                for key in ("progress", "laps", "offtrack", "sliding_frac"):
                     vals = [float(ep[key]) for ep in buf if key in ep]
                     if vals:
                         self.logger.record(f"rollout/ep_{key}_mean", float(np.mean(vals)))
@@ -89,7 +95,10 @@ def make_callbacks(args, save_dir: str):
 
         def __init__(self):
             super().__init__()
-            self.eval_env = make_env(args.scenario, max_episode_steps=args.max_steps, randomize_spawn=False)
+            # Ewaluacja na każdej trasie treningowej (deterministyczny start)
+            self.eval_envs = [make_env(sc, max_episode_steps=args.max_steps, randomize_spawn=False,
+                                       action_mode=args.action_mode)
+                              for sc in args.scenario]
             self.render_env = None
             self.best_score = -np.inf
             self.last_eval = 0
@@ -98,30 +107,41 @@ def make_callbacks(args, save_dir: str):
             self.log_path = os.path.join(save_dir, "eval_log.csv")
             with open(self.log_path, "w", newline="") as f:
                 csv.writer(f, lineterminator="\n").writerow(["timesteps", "time_s", "reward", "progress_m", "laps",
-                                        "best_lap_s", "offtrack", "steps"])
+                                        "best_lap_s", "offtrack", "steps", "lap_frac", "sliding_frac"])
 
         def _evaluate(self):
-            reward, info = run_episode(self.model, self.eval_env, deterministic=True)
-            best_lap = min(info["lap_times"]) if info["lap_times"] else float("nan")
+            runs = [run_episode(self.model, env, deterministic=True) for env in self.eval_envs]
+            rewards = [r for r, _ in runs]
+            infos = [i for _, i in runs]
+            reward = float(np.mean(rewards))
+            progress = float(np.mean([i["progress"] for i in infos]))
+            lap_frac = float(np.mean([i["progress"] / i["lap_length"] for i in infos]))
+            laps = min(i["laps"] for i in infos)
+            sliding = float(np.mean([i["sliding_frac"] for i in infos]))
+            first = infos[0]
+            best_lap = min(first["lap_times"]) if first["lap_times"] else float("nan")
+            offtrack = int(any(i["offtrack"] for i in infos))
             with open(self.log_path, "a", newline="") as f:
                 csv.writer(f, lineterminator="\n").writerow([
                     self.num_timesteps, f"{time.perf_counter() - self.start_time:.1f}", f"{reward:.2f}",
-                    f"{info['progress']:.1f}", info["laps"], f"{best_lap:.2f}", int(info["offtrack"]), info["steps"]
+                    f"{progress:.1f}", laps, f"{best_lap:.2f}", offtrack, first["steps"],
+                    f"{lap_frac:.4f}", f"{sliding:.4f}"
                 ])
             self.logger.record("eval/reward", reward)
-            self.logger.record("eval/progress_m", info["progress"])
-            self.logger.record("eval/laps", info["laps"])
+            self.logger.record("eval/progress_m", progress)
+            self.logger.record("eval/lap_frac", lap_frac)
+            self.logger.record("eval/laps", laps)
 
-            # Postęp wzdłuż toru, przy remisie (np. limit kroków) wyższa nagroda
-            score = info["progress"] + 1e-3 * reward
+            # Postęp wzdłuż toru (ułamek okrążenia, średnio na trasach); przy remisie wyższa nagroda
+            score = lap_frac + 1e-4 * reward
             tag = ""
             if score > self.best_score:
                 self.best_score = score
                 self.model.save(os.path.join(save_dir, "best_model"))
                 tag = "  --> [NOWY REKORD] zapisano best_model.zip"
-            print(f"[EVAL] kroki {self.num_timesteps:>9,d} | nagroda {reward:8.1f} | postęp {info['progress']:7.1f} m"
-                  f" | okrążenia {info['laps']} | najlepsze okr. {best_lap:6.2f} s"
-                  f" | wyjazd {bool(info['offtrack'])}{tag}")
+            print(f"[EVAL] kroki {self.num_timesteps:>9,d} | nagroda {reward:8.1f} | postęp {progress:7.1f} m"
+                  f" ({lap_frac:.2f} okr.) | okrążenia {laps} | najlepsze okr. {best_lap:6.2f} s"
+                  f" | poślizg {100 * sliding:3.0f}% | wyjazd {bool(offtrack)}{tag}")
 
         def _on_step(self) -> bool:
             if self.num_timesteps - self.last_eval >= args.eval_every:
@@ -130,7 +150,8 @@ def make_callbacks(args, save_dir: str):
             if args.render_every > 0 and self.num_timesteps - self.last_render >= args.render_every:
                 self.last_render = self.num_timesteps
                 if self.render_env is None:
-                    self.render_env = make_env(args.scenario, max_episode_steps=args.max_steps, render_mode="human")
+                    self.render_env = make_env(args.scenario[0], max_episode_steps=args.max_steps,
+                                               render_mode="human", action_mode=args.action_mode)
                 print(f"  --> [PODGLĄD] kroki {self.num_timesteps:,d}")
                 run_episode(self.model, self.render_env, deterministic=True)
             return True
@@ -153,11 +174,14 @@ def train(args) -> None:
     from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
     torch.set_num_threads(1)  # sieć jest mała; wątki lepiej oddać środowiskom
-    save_dir = args.save_dir or os.path.join("models", f"ppo_{args.scenario}")
+    save_dir = args.save_dir or os.path.join("models", "ppo_" + "+".join(args.scenario))
     monitor_dir = os.path.join(save_dir, "monitor")
     os.makedirs(monitor_dir, exist_ok=True)
 
-    factories = [_env_factory(args.scenario, args.max_steps, not args.no_randomize, monitor_dir, i)
+    # Przy kilku trasach środowiska równoległe dostają je po kolei (round-robin)
+    factories = [_env_factory(args.scenario[i % len(args.scenario)], args.max_steps, not args.no_randomize,
+                              monitor_dir, i, args.action_mode, not args.no_random_start,
+                              tuple(args.mu_scale_range) if args.mu_scale_range else None)
                  for i in range(args.n_envs)]
     vec_env = SubprocVecEnv(factories) if args.n_envs > 1 else DummyVecEnv(factories)
     # Obserwacje są już znormalizowane w CarEnv; normalizujemy tylko skalę nagrody (stabilniejsza funkcja wartości)
@@ -192,8 +216,11 @@ def train(args) -> None:
 
     run_info = {k: v for k, v in vars(args).items()}
     run_info["save_dir"] = save_dir
-    print(f"Trening PPO | scenariusz: {args.scenario} | środowiska: {args.n_envs} | kroki: {args.steps:,d}")
-    print(f"Długość okrążenia: {make_env(args.scenario).progress.lap_length:.1f} m")
+    print(f"Trening PPO | trasy: {', '.join(args.scenario)} | akcja: {args.action_mode} | "
+          f"środowiska: {args.n_envs} | kroki: {args.steps:,d}"
+          f" | ziarno: {args.seed}")
+    for sc in args.scenario:
+        print(f"  {sc}: długość okrążenia {make_env(sc).progress.lap_length:.1f} m")
 
     start = time.perf_counter()
     try:
@@ -218,10 +245,11 @@ def train(args) -> None:
 def play(args) -> None:
     from stable_baselines3 import PPO
 
-    model_path = args.model or os.path.join("models", f"ppo_{args.scenario}", "best_model.zip")
+    model_path = args.model or os.path.join("models", "ppo_" + "+".join(args.scenario), "best_model.zip")
     model = PPO.load(model_path, device="cpu")
-    env = make_env(args.scenario, max_episode_steps=args.max_steps * 2, render_mode="human")
-    print(f"Odtwarzanie {model_path} na {args.scenario} (Ctrl+C kończy)...")
+    mode = "separate" if model.action_space.shape[0] == 3 else "combined"
+    env = make_env(args.scenario[0], max_episode_steps=args.max_steps * 2, render_mode="human", action_mode=mode)
+    print(f"Odtwarzanie {model_path} na {args.scenario[0]} (Ctrl+C kończy)...")
     try:
         while True:
             reward, info = run_episode(model, env, deterministic=True)
@@ -236,11 +264,18 @@ def play(args) -> None:
 
 def parse_args():
     p = argparse.ArgumentParser(description="Trening i odtwarzanie PPO w symulatorze 2D")
-    p.add_argument("--scenario", default="track_02", choices=sorted(SCENARIOS))
+    p.add_argument("--scenario", nargs="+", default=["track_02"], choices=sorted(SCENARIOS),
+                   help="Trasa (lub kilka tras) treningowych")
     p.add_argument("--steps", type=int, default=1_000_000, help="Liczba kroków środowiska")
     p.add_argument("--n-envs", type=int, default=min(8, os.cpu_count() or 1), help="Równoległe środowiska")
     p.add_argument("--max-steps", type=int, default=1500, help="Limit kroków epizodu (jak w NEAT)")
+    p.add_argument("--action-mode", default=DEFAULT_ACTION_MODE, choices=["separate", "combined"],
+                   help="separate = [skręt, gaz, hamulec], combined = [skręt, gaz/hamulec]")
     p.add_argument("--no-randomize", action="store_true", help="Wyłącz losowy szum pozycji startowej")
+    p.add_argument("--no-random-start", action="store_true",
+                   help="Start zawsze z linii startu (domyślnie trening startuje w losowym miejscu trasy)")
+    p.add_argument("--mu-scale-range", nargs=2, type=float, default=None, metavar=("MIN", "MAX"),
+                   help="Losowy mnożnik przyczepności w każdym epizodzie treningowym, np. 0.4 1.0")
     p.add_argument("--eval-every", type=int, default=25_000, help="Co ile kroków ewaluacja")
     p.add_argument("--render-every", type=int, default=100_000, help="Co ile kroków podgląd w Pygame (0 = wyłącz)")
     p.add_argument("--save-dir", default=None)
@@ -253,9 +288,11 @@ def parse_args():
     p.add_argument("--gamma", type=float, default=0.99)
     p.add_argument("--gae-lambda", type=float, default=0.95)
     p.add_argument("--clip-range", type=float, default=0.2)
-    p.add_argument("--ent-coef", type=float, default=0.0)
+    p.add_argument("--ent-coef", type=float, default=0.01,
+                   help="Bonus entropii (podtrzymuje eksplorację, m.in. hamowania przed zakrętami)")
     p.add_argument("--hidden", type=int, default=64, help="Neurony w każdej z 2 warstw ukrytych")
-    p.add_argument("--log-std-init", type=float, default=-0.5, help="Początkowy log odchylenia akcji")
+    p.add_argument("--log-std-init", type=float, default=-1.0,
+                   help="Początkowy log odchylenia akcji (-1.0 -> std 0.37; przy -0.5 szum skrętu powodował ciągłe poślizgi)")
     # Odtwarzanie
     p.add_argument("--play", action="store_true", help="Odtwórz zapisany model zamiast trenować")
     p.add_argument("--model", default=None, help="Ścieżka do modelu .zip (domyślnie best_model.zip)")

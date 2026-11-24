@@ -1,0 +1,230 @@
+"""
+Pełna seria eksperymentów porównawczych PPO vs NEAT (rozdział z badaniami) jednym poleceniem.
+
+    # podgląd poleceń bez uruchamiania
+    python -m simulation.run_experiments --dry-run
+    # domyślnie: 3 ziarna, 2 mln kroków na przebieg, trening na track_02, ewaluacja na trasach testowych
+    python -m simulation.run_experiments --out experiments/v2
+    # wznowienie po przerwaniu (gotowe treningi są pomijane), tylko ponowna ewaluacja i podsumowanie
+    python -m simulation.run_experiments --out experiments/v2 --resume
+    python -m simulation.run_experiments --out experiments/v2 --summarize-only
+
+Dla każdego ziarna:
+  1. trening PPO   (train_ppo,  --steps kroków środowiska, --workers środowisk równoległych),
+  2. trening NEAT  (train_neat, ten sam budżet kroków środowiska, --workers procesów),
+Potem:
+  3. ewaluacja wszystkich modeli (evaluate) na trasach --eval i mnożnikach przyczepności --mu-scale,
+     z losowym szumem startu, --episodes przejazdów na kombinację -> <out>/eval.csv,
+  4. krzywe uczenia (średnia ± odch. std. po ziarnach) -> <out>/training_curves.png,
+  5. topologie najlepszych sieci NEAT -> <out>/neat_topology_sX.png,
+  6. tabela zbiorcza (średnia ± odch. std. między ziarnami) -> <out>/summary.md.
+Jeśli w <out> jest plik human.csv (z simulation.human_player --out <out>/human.csv), trafia do tabeli.
+
+Porównanie jest uczciwe względem liczby kroków środowiska. Czas treningu jest porównywalny tylko wtedy,
+gdy obie metody dostają tyle samo rdzeni (--workers) i nic innego nie obciąża komputera.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import math
+import os
+import subprocess
+import sys
+import time
+from collections import defaultdict
+
+import numpy as np
+
+DEFAULT_EVAL = ["track_02", "track_02_zones", "track_01", "gen_03", "gen_04"]
+
+
+def run(cmd, dry):
+    print("\n$ " + " ".join(cmd), flush=True)
+    if dry:
+        return
+    t0 = time.perf_counter()
+    subprocess.run(cmd, check=True)
+    print(f"   ({(time.perf_counter() - t0) / 60:.1f} min)", flush=True)
+
+
+def mu_args(args):
+    return ["--mu-scale-range", *[str(v) for v in args.train_mu_range]] if args.train_mu_range else []
+
+
+def train_all(args, py):
+    for seed in args.seeds:
+        if "ppo" in args.algos:
+            d = os.path.join(args.out, "models", f"ppo_s{seed}")
+            if args.resume and os.path.exists(os.path.join(d, "final_model.zip")):
+                print(f"[pomijam] {d} - trening zakończony")
+            else:
+                run([py, "-m", "simulation.train_ppo", "--steps", str(args.steps), "--seed", str(seed),
+                     "--n-envs", str(args.workers), "--render-every", "0", "--save-dir", d,
+                     "--action-mode", args.action_mode, "--ent-coef", str(args.ppo_ent_coef),
+                     "--scenario", *args.train] + mu_args(args), args.dry_run)
+        if "neat" in args.algos:
+            d = os.path.join(args.out, "models", f"neat_s{seed}")
+            if args.resume and os.path.exists(os.path.join(d, "run_info.json")):
+                print(f"[pomijam] {d} - trening zakończony")
+            else:
+                run([py, "-m", "simulation.train_neat", "--gens", "100000", "--max-env-steps", str(args.steps),
+                     "--seed", str(seed), "--workers", str(args.workers), "--render-every", "0",
+                     "--randomize-spawn", "--episodes-per-genome", str(args.neat_episodes),
+                     "--save-dir", d, "--action-mode", args.action_mode, "--scenario", *args.train]
+                    + mu_args(args), args.dry_run)
+
+
+def model_paths(args):
+    out = []
+    for seed in args.seeds:
+        if "ppo" in args.algos:
+            out.append(("ppo", seed, os.path.join(args.out, "models", f"ppo_s{seed}", "best_model.zip")))
+        if "neat" in args.algos:
+            out.append(("neat", seed, os.path.join(args.out, "models", f"neat_s{seed}", "best_neat_genome.pkl")))
+    return out
+
+
+def evaluate_all(args, py):
+    eval_csv = os.path.join(args.out, "eval.csv")
+    if os.path.exists(eval_csv) and not args.dry_run:
+        os.remove(eval_csv)
+    for algo, seed, path in model_paths(args):
+        if not args.dry_run and not os.path.exists(path):
+            print(f"[brak modelu] {path} - pomijam")
+            continue
+        run([py, "-m", "simulation.evaluate", "--algo", algo, "--model", path, "--scenario", *args.eval,
+             "--mu-scale", *[str(m) for m in args.mu_scale], "--episodes", str(args.episodes),
+             "--randomize-spawn", "--max-steps", str(args.eval_max_steps), "--out", eval_csv], args.dry_run)
+
+
+def plots_all(args, py):
+    ppo_dirs = [os.path.join(args.out, "models", f"ppo_s{s}") for s in args.seeds if "ppo" in args.algos]
+    neat_logs = [os.path.join(args.out, "models", f"neat_s{s}", "neat_log.csv") for s in args.seeds
+                 if "neat" in args.algos]
+    if not args.dry_run:
+        ppo_dirs = [d for d in ppo_dirs if os.path.exists(os.path.join(d, "eval_log.csv"))]
+        neat_logs = [f for f in neat_logs if os.path.exists(f)]
+    metric = "lap_frac" if len(args.train) > 1 else "progress"
+    cmd = [py, "-m", "simulation.plot_training", "--metric", metric, "--aggregate",
+           "--out", os.path.join(args.out, "training_curves.png")]
+    if ppo_dirs:
+        cmd += ["--ppo", *ppo_dirs]
+    if neat_logs:
+        cmd += ["--neat", *neat_logs]
+    if ppo_dirs or neat_logs:
+        run(cmd, args.dry_run)
+    for s in args.seeds:
+        if "neat" not in args.algos:
+            break
+        d = os.path.join(args.out, "models", f"neat_s{s}")
+        if args.dry_run or os.path.exists(os.path.join(d, "best_neat_genome.pkl")):
+            run([py, "-m", "simulation.neat_topology", "--model", os.path.join(d, "best_neat_genome.pkl"),
+                 "--log", os.path.join(d, "neat_log.csv"), "--out", os.path.join(args.out, f"neat_topology_s{s}.png")],
+                args.dry_run)
+
+
+# ---------------------------------------------------------------------------
+# Podsumowanie
+# ---------------------------------------------------------------------------
+def _f(v):
+    try:
+        x = float(v)
+        return x if math.isfinite(x) else math.nan
+    except (TypeError, ValueError):
+        return math.nan
+
+
+def _ms(vals, digits=2, pct=False):
+    vals = np.array([v for v in vals if not math.isnan(v)], dtype=float)
+    if vals.size == 0:
+        return "-"
+    if pct:
+        return f"{100 * vals.mean():.0f}%" + (f" ± {100 * vals.std():.0f}" if vals.size > 1 else "")
+    return f"{vals.mean():.{digits}f}" + (f" ± {vals.std():.{digits}f}" if vals.size > 1 else "")
+
+
+def summarize(out_dir: str) -> str:
+    rows = []
+    for name in ("eval.csv", "human.csv"):
+        path = os.path.join(out_dir, name)
+        if os.path.exists(path):
+            with open(path, newline="") as f:
+                rows += list(csv.DictReader(f))
+    if not rows:
+        return "Brak wyników ewaluacji."
+
+    # 1) średnie na model (jedno ziarno = jeden model), 2) średnia ± odch. std. między modelami
+    per_model = defaultdict(list)
+    for r in rows:
+        per_model[(r["algo"], r["scenario"], _f(r["mu_scale"]), r["model"])].append(r)
+    groups = defaultdict(list)
+    for (algo, sc, mu, model), rs in per_model.items():
+        groups[(algo, sc, mu)].append({
+            "completed": np.mean([_f(r["completed"]) for r in rs]),
+            "offtrack": np.mean([_f(r["offtrack"]) for r in rs]),
+            "best_lap": np.nanmean([_f(r["best_lap_s"]) for r in rs]) if any(
+                not math.isnan(_f(r["best_lap_s"])) for r in rs) else math.nan,
+            "lap_frac": np.mean([_f(r["lap_fraction"]) for r in rs]),
+            "speed": np.mean([_f(r["avg_speed_kph"]) for r in rs]),
+            "sliding": np.mean([_f(r.get("sliding_frac")) for r in rs]),
+        })
+
+    lines = ["# Podsumowanie eksperymentów", "",
+             "Wartości: średnia ± odchylenie standardowe między modelami (ziarnami); dla każdego modelu najpierw "
+             "uśrednione przejazdy. *ukończone* = odsetek przejazdów z co najmniej jednym pełnym okrążeniem, "
+             "*najl. okr.* = najlepszy czas okrążenia (tylko przejazdy z okrążeniem), *postęp* = postęp w "
+             "okrążeniach, *poślizg* = udział czasu jazdy za szczytem charakterystyki opony.", "",
+             "| metoda | trasa | μ × | modele | ukończone | wyjazdy | najl. okr. [s] | postęp [okr.] | śr. km/h | poślizg |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
+    order = {"ppo": 0, "neat": 1, "human": 2}
+    for (algo, sc, mu) in sorted(groups, key=lambda k: (k[1], -k[2], order.get(k[0], 9))):
+        g = groups[(algo, sc, mu)]
+        lines.append(
+            f"| {algo.upper()} | {sc} | {mu:g} | {len(g)} | {_ms([x['completed'] for x in g], pct=True)} | "
+            f"{_ms([x['offtrack'] for x in g], pct=True)} | {_ms([x['best_lap'] for x in g])} | "
+            f"{_ms([x['lap_frac'] for x in g])} | {_ms([x['speed'] for x in g], 1)} | "
+            f"{_ms([x['sliding'] for x in g], pct=True)} |")
+    text = "\n".join(lines) + "\n"
+    with open(os.path.join(out_dir, "summary.md"), "w", encoding="utf-8") as f:
+        f.write(text)
+    return text
+
+
+def main():
+    p = argparse.ArgumentParser(description="Seria eksperymentów PPO vs NEAT")
+    p.add_argument("--out", default="experiments/v2", help="Katalog na modele i wyniki serii")
+    p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
+    p.add_argument("--algos", nargs="+", default=["ppo", "neat"], choices=["ppo", "neat"])
+    p.add_argument("--steps", type=int, default=2_000_000, help="Budżet kroków środowiska na jeden trening")
+    p.add_argument("--train", nargs="+", default=["track_02"], help="Trasy treningowe")
+    p.add_argument("--eval", nargs="+", default=DEFAULT_EVAL, help="Trasy ewaluacyjne")
+    p.add_argument("--mu-scale", nargs="+", type=float, default=[1.0, 0.75, 0.5])
+    p.add_argument("--episodes", type=int, default=5, help="Przejazdy ewaluacyjne na trasę i mnożnik μ")
+    p.add_argument("--eval-max-steps", type=int, default=4000, help="Limit kroków przejazdu (4000 = 160 s)")
+    p.add_argument("--workers", type=int, default=max(1, min(8, (os.cpu_count() or 2) - 1)),
+                   help="Rdzenie dla jednego treningu (PPO: środowiska równoległe, NEAT: procesy)")
+    p.add_argument("--action-mode", default="separate", choices=["separate", "combined"])
+    p.add_argument("--ppo-ent-coef", type=float, default=0.01)
+    p.add_argument("--neat-episodes", type=int, default=1, help="Przejazdy na genom na trasę (NEAT)")
+    p.add_argument("--train-mu-range", nargs=2, type=float, default=None, metavar=("MIN", "MAX"),
+                   help="Trening z losowym mnożnikiem przyczepności w każdym epizodzie (obie metody)")
+    p.add_argument("--resume", action="store_true", help="Pomiń treningi, które już się zakończyły")
+    p.add_argument("--skip-train", action="store_true", help="Tylko ewaluacja, wykresy i podsumowanie")
+    p.add_argument("--summarize-only", action="store_true", help="Tylko tabela z istniejącego eval.csv")
+    p.add_argument("--dry-run", action="store_true", help="Wypisz polecenia bez uruchamiania")
+    args = p.parse_args()
+
+    os.makedirs(args.out, exist_ok=True)
+    py = sys.executable
+    if not args.summarize_only:
+        if not args.skip_train:
+            train_all(args, py)
+        evaluate_all(args, py)
+        plots_all(args, py)
+    if not args.dry_run:
+        print("\n" + summarize(args.out))
+
+
+if __name__ == "__main__":
+    main()

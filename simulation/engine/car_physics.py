@@ -1,251 +1,322 @@
-import numpy as np
+"""
+Model dynamiki pojazdu: dynamiczny model rowerowy (single-track) z nieliniowym modelem opon Pacejki.
 
-#Prosty model kinematyczny
-class Car:
-    def __init__(self, x=15.0, y=30.0, heading=np.radians(90), wheelbase=2.5):
-        self.x = x
-        self.y = y
-        self.heading = heading
-        self.v = 0.0 #velocity
+Najważniejsze założenia:
+  * dwa "koła" (oś przednia i tylna), stan: v_x, v_y (układ pojazdu), yaw_rate, pozycja i kurs,
+  * siła boczna osi z formuły Pacejki (Magic Formula):
+        F_y = -D * sin(C * atan(B*alpha - E*(B*alpha - atan(B*alpha))))
+    gdzie wartość szczytowa D zależy od lokalnego współczynnika tarcia i nacisku osi,
+  * łączenie sił wzdłużnych i bocznych przez koło tarcia: wektor (F_x, F_y) żądany przez napęd/hamulec
+    i oponę (Pacejka z D = mu * F_z) jest skalowany tak, aby |F| <= mu * F_z
+    - przyspieszanie, hamowanie i skręcanie "dzielą" tę samą przyczepność; przy buksowaniu lub blokadzie
+      koła oś traci część (ale nie całość) siły bocznej,
+  * napęd na tylną oś (domyślnie) z ograniczeniem siły i mocy silnika,
+  * hamulce z rozdziałem siły przód/tył,
+  * opcjonalne systemy wspomagania (domyślnie włączone, jak w typowym współczesnym aucie):
+    ABS - siła hamowania osi ograniczana do ~mu * F_z (brak blokady kół),
+    ASR - siła napędowa ograniczana do ~mu * F_z (brak buksowania kół),
+  * dynamiczny transfer obciążenia między osiami przy przyspieszaniu i hamowaniu,
+  * ograniczona prędkość zmiany kąta skrętu kół (układ kierowniczy nie skręca kół skokowo),
+  * opór aerodynamiczny, opór toczenia (zależny od nawierzchni) i składowa grawitacji na zboczach,
+  * przy bardzo małej prędkości model kinematyczny (wzory dynamiczne są tam źle uwarunkowane),
+  * całkowanie półjawną metodą Eulera z podkrokami (domyślnie <= 5 ms), bo sztywność opon
+    przy małych prędkościach powoduje niestabilność jawnego Eulera dla kroku 20 ms.
+"""
+from __future__ import annotations
 
-        self.wheelbase = wheelbase
-        self.max_steering = np.radians(20)
-        self.max_v = 20.0
-        self.max_acceleration = 5.0
+import math
+from dataclasses import dataclass, field
 
-        self.length = 4.0
-        self.width = 2.0
-        self.offtrack = False
+GRAVITY = 9.81
 
-    def step(self, throttle, steering, dt=0.02):
-        """
-        Aktualizuje stan pojazdu.
-        :param throttle: Wartość z przedziału [-1.0, 1.0] (hamowanie/cofanie vs przyspieszanie)
-        :param steering: Wartość z przedziału [-1.0, 1.0] (prawo vs lewo)
-        :param dt: Delta time (krok czasowy w sekundach)
-        """
-        # Przeskalowania wejść na fizyczne wartości
-        acceleration = throttle * self.max_acceleration
-        steer_angle = steering * self.max_steering
 
-        # Aktualizacja obiektu
-        self.x += self.v * np.cos(self.heading) * dt
-        self.y += self.v * np.sin(self.heading) * dt
-        self.heading += (self.v / self.wheelbase) * np.tan(steer_angle) * dt
-        self.v += acceleration * dt
+def magic_formula(alpha: float, B: float, C: float, E: float) -> float:
+    """Znormalizowana charakterystyka Pacejki (wartość szczytowa = 1). alpha w radianach."""
+    x = B * alpha
+    return math.sin(C * math.atan(x - E * (x - math.atan(x))))
 
-        #Limit prędkości
-        self.v = np.minimum(self.max_v, np.maximum(self.v, -self.max_v/2))
 
-    def get_corners(self):
-        """Zwaraca listę wspórzędnych (x, y) rogów samochodu"""
-        L = self.length / 2
-        W = self.width / 2
+def peak_slip_angle(B: float, C: float, E: float) -> float:
+    """Kąt znoszenia [rad], przy którym charakterystyka osiąga maksimum (wyznaczany numerycznie)."""
+    best_a, best_f = 0.0, -1.0
+    for i in range(1, 1500):
+        a = math.radians(i * 0.04)
+        f = magic_formula(a, B, C, E)
+        if f > best_f:
+            best_a, best_f = a, f
+    return best_a
 
-        dx = [L, L, -L, -L]
-        dy = [W, -W, -W, W]
 
-        corners = []
-        s = np.sin(self.heading)
-        c = np.cos(self.heading)
+@dataclass
+class VehicleParams:
+    """Parametry pojazdu. Wartości domyślne odpowiadają typowemu samochodowi osobowemu (~1500 kg)."""
+    # Masa i geometria
+    m: float = 1500.0              # masa [kg]
+    I_z: float = 3000.0            # moment bezwładności względem osi pionowej [kg*m^2]
+    l_f: float = 1.2               # środek ciężkości -> oś przednia [m]
+    l_r: float = 1.6               # środek ciężkości -> oś tylna [m]
+    h_cg: float = 0.55             # wysokość środka ciężkości (transfer obciążenia) [m]; 0 = brak transferu
+    length: float = 4.0            # wymiary nadwozia (kolizje i rysowanie) [m]
+    width: float = 2.0
+    max_steer_deg: float = 35.0    # maksymalny kąt skrętu kół [deg]
+    max_steer_rate_deg: float = 120.0  # maks. prędkość zmiany kąta skrętu kół [deg/s] (0 = bez ograniczenia)
 
-        for i in range(4):
-            cx = self.x + (dx[i] * c - dy[i] * s)
-            cy = self.y + (dy[i] * s + dy[i] * c)
-            corners.append([cx, cy])
+    # Napęd
+    drive: str = "rwd"             # "rwd" (tył), "fwd" (przód), "awd" (50/50)
+    max_engine_force: float = 10000.0  # maks. siła napędowa przy małej prędkości [N]
+    max_power: float = 120000.0        # moc na kołach [W] (ogranicza siłę przy większej prędkości)
 
-        return corners
+    # Hamulce
+    max_brake_force: float = 18000.0   # łączna maks. siła hamowania [N] (ograniczana dodatkowo przez mu*F_z)
+    brake_bias_front: float = 0.65     # udział osi przedniej w sile hamowania
+
+    # Systemy wspomagania kierowcy
+    abs_enabled: bool = True       # ABS: hamulec osi <= assist_limit * mu * F_z
+    tcs_enabled: bool = True       # ASR/TCS: napęd osi <= assist_limit * mu * F_z
+    assist_limit: float = 0.95
+
+    # Opory ruchu
+    C_d: float = 0.30
+    frontal_area: float = 2.2      # [m^2]
+    air_density: float = 1.225     # [kg/m^3]
+
+    # Opony - współczynniki Magic Formula (D wynika z mu * F_z, więc nie jest parametrem)
+    # B=10, C=1.9, E=0.97 to typowy zestaw dla suchej nawierzchni; tylna oś nieco sztywniejsza
+    # (B_r > B_f), co daje lekką podsterowność i stabilność przy dużych prędkościach.
+    B_f: float = 10.0
+    B_r: float = 12.0
+    C_tire: float = 1.9
+    E_tire: float = 0.97
+
+    # Opcjonalne sztuczne tłumienie obrotu [N*m*s/rad] (0 = czysta fizyka opon)
+    yaw_damping: float = 0.0
+
+    # Numeryka
+    max_substep: float = 0.005     # maks. krok całkowania [s]
+    v_kinematic: float = 2.0       # poniżej tej prędkości [m/s] model kinematyczny
+    load_transfer_tau: float = 0.1 # stała czasowa transferu obciążenia (zawieszenie) [s]
 
 
 class DynamicCar:
-    def __init__(self, x=15.0, y=30.0, heading=1.57):
+    def __init__(self, x=15.0, y=30.0, heading=1.57, params: VehicleParams | None = None):
+        self.p = params if params is not None else VehicleParams()
+        p = self.p
+
         # Pozycja globalna
-        self.x = x
-        self.y = y
-        self.heading = heading
+        self.x = float(x)
+        self.y = float(y)
+        self.heading = float(heading)
 
         # Stan lokalny
-        self.v_x = 0.0  # Prędkość wzdłużna (do przodu)
-        self.v_y = 0.0  # Prędkość boczna (poślizg)
-        self.yaw_rate = 0.0  # Prędkość obrotowa (rad/s)
+        self.v_x = 0.0       # prędkość wzdłużna [m/s]
+        self.v_y = 0.0       # prędkość boczna [m/s]
+        self.yaw_rate = 0.0  # prędkość obrotowa [rad/s]
+        self._ax_filtered = 0.0  # przyspieszenie wzdłużne do transferu obciążenia
 
-        # Wymiary (do rysowania i kolizji)
-        self.length = 4.0
-        self.width = 2.0
+        # Wymiary (rysowanie i kolizje) - atrybuty używane przez CarEnv/PygameViewer
+        self.length = p.length
+        self.width = p.width
         self.crashed = False
 
-        # Parametry dynamiczne
-        self.m = 1500.0  # Masa pojazdu (kg)
-        self.I_z = 3000.0  # Moment bezwładności wokół osi Z (kg*m^2)
-        self.l_f = 1.2  # Odległość od środka ciężkości do przedniej osi (m)
-        self.l_r = 1.6  # Odległość od środka ciężkości do tylnej osi (m)
+        self.max_steer = math.radians(p.max_steer_deg)
+        self.max_steer_rate = math.radians(p.max_steer_rate_deg)
+        self.wheelbase = p.l_f + p.l_r
+        self.alpha_peak_f = peak_slip_angle(p.B_f, p.C_tire, p.E_tire)
+        self.alpha_peak_r = peak_slip_angle(p.B_r, p.C_tire, p.E_tire)
 
-        # Sztywność opon na znoszenie (Cornering Stiffness).
-        # Im wyższa wartość, tym opona ma lepszą przyczepność (formuła liniowa).
-        self.C_af = 60000.0  # Przód
-        self.C_ar = 45000.0  # Tył
-
-        # Współczynniki tarcia
-        self.mu_f = 15.0  # Tarcie opon przednich
-        self.mu_r = 15.0  # Tarcie opon tylnych
-
-        # Limit sterowania
-        self.max_steer = np.radians(35)
-
-        # --- PARAMETRY NAPĘDU I OPORÓW  ---
-        self.max_engine_force = 10000.0  # Maksymalna siła napędowa (N)
-        self.max_braking_force = 20000.0  # Maksymalna siła hamowania (N)
-
-        # Aerodynamika i toczenie
-        self.frontal_area = 2.2  # Powierzchnia czołowa (m^2)
-        self.C_d = 0.3  # Współczynnik oporu powietrza
-        self.air_density = 1.225  # Gęstość powietrza na poziomie morza (kg/m^3)
-        self.C_rr = 0.015  # Współczynnik oporu toczenia (asfalt)
-        self.gravity = 9.81  # Przyspieszenie ziemskie (m/s^2)
-
-        #Zapis parametrów ruchu do podglądu na żywo
-        self.current_steering = 0.0
-        self.alpha_f = 0.0
+        # Telemetria (podgląd na żywo, analiza zachowania agentów)
+        self.current_steering = 0.0   # kąt skrętu kół [rad]
+        self.alpha_f = 0.0            # kąty znoszenia [rad]
         self.alpha_r = 0.0
+        self.F_xf = self.F_xr = 0.0   # siły wzdłużne osi [N]
+        self.F_yf = self.F_yr = 0.0   # siły boczne osi [N]
+        self.F_zf = self.F_zr = 0.0   # naciski osi [N]
+        self.grip_usage_f = 0.0       # |F| / (mu * F_z) - wykorzystanie przyczepności osi [0..1]
+        self.grip_usage_r = 0.0
+        self.sliding = False          # True, gdy któraś oś jest za szczytem charakterystyki (poślizg)
+        self.mu = 0.0                 # tarcie pod pojazdem w ostatnim kroku
 
-    def step(self, throttle, steering, track_object, dt=0.05):
+    # ------------------------------------------------------------------
+    def step(self, steering: float, throttle: float, brake: float, track_object, dt: float = 0.02):
+        """
+        Krok symulacji.
+        :param steering: zadany skręt [-1, 1] (ujemny = lewo, dodatni = prawo); rzeczywisty kąt kół dąży
+                         do zadanego z prędkością max_steer_rate_deg
+        :param throttle: gaz [0, 1]
+        :param brake:    hamulec [0, 1]
+        :param track_object: obiekt Track (tarcie, opór toczenia, nachylenie w punkcie pojazdu)
+        :param dt: krok czasowy [s]; dzielony na podkroki <= max_substep
+        """
         if self.crashed:
             return
+        steering = min(max(float(steering), -1.0), 1.0)
+        throttle = min(max(float(throttle), 0.0), 1.0)
+        brake = min(max(float(brake), 0.0), 1.0)
 
         terrain = track_object.get_terrain_physics(self.x, self.y)
+        self.mu = float(terrain.mu)
 
-        self.mu_f = terrain.mu
-        self.mu_r = terrain.mu
-        self.C_rr = terrain.C_rr
+        n_sub = max(1, int(math.ceil(dt / self.p.max_substep - 1e-9)))
+        h = dt / n_sub
+        for _ in range(n_sub):
+            self._substep(steering, throttle, brake, terrain, h)
 
-        # OBLICZANIE SIŁY GRAWITACJI OD NACHYLENIA (wzdłuż osi globalnych X, Y)
-        # Gradient wyznacza, jak stromo jest w danej osi.
-        F_gravity_X = -self.m * self.gravity * terrain.grad_x
-        F_gravity_Y = -self.m * self.gravity * terrain.grad_y
+    # ------------------------------------------------------------------
+    def _substep(self, steering, throttle, brake, terrain, h):
+        p = self.p
+        m = p.m
+        weight = m * GRAVITY
+        L = self.wheelbase
+        mu = float(terrain.mu)
+        c_h, s_h = math.cos(self.heading), math.sin(self.heading)
 
-        # Transformacja wektora grawitacji na układ LOKALNY samochodu
-        F_gravity_longitudinal = F_gravity_X * np.cos(self.heading) + F_gravity_Y * np.sin(self.heading)
-        F_gravity_lateral = -F_gravity_X * np.sin(self.heading) + F_gravity_Y * np.cos(self.heading)
-
-        # OBLICZANIE OPORÓW RUCHU
-        # Opór powietrza (zawsze działa w stronę przeciwną do ruchu)
-        F_drag = 0.5 * self.C_d * self.frontal_area * self.air_density * (self.v_x ** 2)
-        F_drag *= np.sign(self.v_x)  # Zapewnia właściwy zwrot wektora siły
-
-        # Opór toczenia (zawsze działa w stronę przeciwną do ruchu)
-        F_roll = self.C_rr * self.m * self.gravity
-        F_roll *= np.sign(self.v_x)
-
-        # LOGIKA SILNIKA I HAMULCÓW
-        F_longitudinal = 0.0
-
-        if throttle > 0:
-            # Gaz - napędzamy auto
-            F_longitudinal = throttle * self.max_engine_force
-        elif throttle < 0:
-            # Wciśnięto "hamulec/wsteczny"
-            if self.v_x > 0.5:
-                # Samochód porusza się do przodu - hamujemy
-                F_longitudinal = throttle * self.max_braking_force
-            elif self.v_x < -0.5:
-                # Jazda na wstecznym
-                F_longitudinal = throttle * (self.max_engine_force / 2)
-            else:
-                # Ruszamy do tyłu
-                F_longitudinal = throttle * (self.max_engine_force / 2)
-
-        # SUMOWANIE SIŁ WZDŁUŻNYCH
-        F_x = F_longitudinal - F_drag - F_roll + F_gravity_longitudinal
-
-        # Opory nie mogą "pchać" stojącego auta do tyłu
-        if throttle == 0 and abs(self.v_x) < 0.2:
-            F_x = 0
-            self.v_x = 0
-
-        # Obliczenie przyspieszenia z Drugiej Zasady Dynamiki Newtona (a = F/m)
-        acceleration = F_x / self.m
-
-        # Limit skrętu kierownicy
-        delta = steering * self.max_steer
-        self.current_steering = delta
-
-        # Całkowita prędkość pojazdu (wektorowa z pitagorasa)
-        total_speed = np.hypot(self.v_x, self.v_y)
-
-        # W pewnych sytuacjech przełączamy na model kinematyczny
-        # Kiedy startujemy z miejsca lub jedziemy bardzo wolno
-        # Unikamy problemów z 0 w niektórych wzorach
-        is_slow = total_speed < 2.0 and abs(throttle) <= 0.1
-
-        # Kiedy celowo cofamy (v_x ujemne),
-        # ale tylko wtedy, gdy NIE jesteśmy w poślizgu (v_y bliskie zera)
-        is_reversing_safely = self.v_x < -0.1 and abs(self.v_y) < 2.0
-
-        if is_slow or is_reversing_safely:
-            # Używamy modelu kinematycznego
-            self.v_x += acceleration * dt
-            self.v_y = 0.0  # W tym modelu nie ma poślizgu
-
-            if abs(self.v_x) > 0.01:
-                self.yaw_rate = (self.v_x / (self.l_f + self.l_r)) * np.tan(delta)
-            else:
-                self.yaw_rate = 0.0
-
+        # Układ kierowniczy: kąt kół dąży do zadanego z ograniczoną prędkością
+        delta_cmd = steering * self.max_steer
+        if self.max_steer_rate > 0.0:
+            max_change = self.max_steer_rate * h
+            delta = self.current_steering + min(max(delta_cmd - self.current_steering, -max_change), max_change)
         else:
-            # MODEL DYNAMICZNY (dla v_x >= 2.0 m/s)
-            # Obliczanie kątów znoszenia opon (Slip Angles: alfa_f, alfa_r)
-            # Zabezpieczenie przed dzieleniem przez zero
-            vx_safe = self.v_x if abs(self.v_x) > 0.1 else 0.1 * np.sign(self.v_x)
+            delta = delta_cmd
+        self.current_steering = delta
+        vx, vy, r = self.v_x, self.v_y, self.yaw_rate
+        speed = math.hypot(vx, vy)
 
-            alpha_f = np.arctan2((self.v_y + self.l_f * self.yaw_rate), vx_safe) - delta
-            alpha_r = np.arctan2((self.v_y - self.l_r * self.yaw_rate), vx_safe)
+        # --- Grawitacja na zboczu (gradient wysokości w układzie globalnym -> układ pojazdu) ---
+        Fg_X = -weight * float(terrain.grad_x)
+        Fg_Y = -weight * float(terrain.grad_y)
+        Fg_long = Fg_X * c_h + Fg_Y * s_h
+        Fg_lat = -Fg_X * s_h + Fg_Y * c_h
 
-            self.alpha_f = alpha_f
-            self.alpha_r = alpha_r
+        # --- Naciski osi z transferem obciążenia (przyspieszanie dociąża tył, hamowanie przód) ---
+        transfer = m * self._ax_filtered * p.h_cg / L
+        F_zf = max(weight * p.l_r / L - transfer, 0.05 * weight)
+        F_zr = max(weight * p.l_f / L + transfer, 0.05 * weight)
+        Fmax_f = mu * F_zf
+        Fmax_r = mu * F_zr
 
-            # Liniowy model opony: Siła boczna jest proporcjonalna do kąta znoszenia
-            raw_F_yf = -self.C_af * alpha_f
-            raw_F_yr = -self.C_ar * alpha_r
+        # --- Opory ruchu ---
+        F_drag = 0.5 * p.C_d * p.frontal_area * p.air_density * vx * abs(vx)
+        F_roll = float(terrain.C_rr) * weight * (1.0 if vx > 0.01 else (-1.0 if vx < -0.01 else 0.0))
 
-            # OBLICZANIE LIMITÓW PRZYCZEPNOŚCI
-            # Obciążenie pionowe na osie (F_z = m * g). Używamy proporcji rozstawu osi.
-            total_weight = self.m * self.gravity
-            F_z_f = total_weight * (self.l_r / (self.l_f + self.l_r))  # Nacisk na przód
-            F_z_r = total_weight * (self.l_f / (self.l_f + self.l_r))  # Nacisk na tył
+        # --- Postój: bez gazu przy minimalnej prędkości pojazd stoi, o ile zbocze go nie zepchnie ---
+        if throttle < 0.01 and speed < 0.2:
+            static_limit = float(terrain.C_rr) * weight + brake * min(p.max_brake_force, mu * weight)
+            if abs(Fg_long) <= static_limit + 1e-6 and abs(Fg_lat) <= mu * weight:
+                self.v_x = self.v_y = self.yaw_rate = 0.0
+                self._set_telemetry(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, F_zf, F_zr, Fmax_f, Fmax_r, False)
+                return
 
-            # Maksymalna siła boczna zależy od nacisku i współczynnika tarcia (F_max = mu * F_z)
-            max_F_yf = self.mu_f * F_z_f
-            max_F_yr = self.mu_r * F_z_r
+        # --- Napęd (ograniczenie siły i mocy) ---
+        F_engine = throttle * min(p.max_engine_force, p.max_power / max(abs(vx), 1.0))
+        if p.drive == "fwd":
+            drive_f, drive_r = F_engine, 0.0
+        elif p.drive == "awd":
+            drive_f, drive_r = 0.5 * F_engine, 0.5 * F_engine
+        else:
+            drive_f, drive_r = 0.0, F_engine
 
-            # Nałożenie limitów na siłę znoszenia opon aby łatwiej zaobserwować poślizg
-            F_yf = np.clip(raw_F_yf, -max_F_yf, max_F_yf)
-            F_yr = np.clip(raw_F_yr, -max_F_yr, max_F_yr)
+        # --- Hamulce (siła przeciwna do kierunku ruchu) ---
+        F_brake = brake * p.max_brake_force
+        brake_f = F_brake * p.brake_bias_front
+        brake_r = F_brake * (1.0 - p.brake_bias_front)
 
-            # Równania ruchu (Dynamics)
+        # --- Systemy wspomagania: ograniczenie żądanej siły do przyczepności osi ---
+        if p.abs_enabled:
+            brake_f = min(brake_f, p.assist_limit * Fmax_f)
+            brake_r = min(brake_r, p.assist_limit * Fmax_r)
+        if p.tcs_enabled:
+            drive_f = min(drive_f, p.assist_limit * Fmax_f)
+            drive_r = min(drive_r, p.assist_limit * Fmax_r)
 
-            # Przyspieszenie kątowe (Moment obrotowy dzielony przez moment bezwładności)
-            # Przyspieszenia z uwzględnieniem sił odśrodkowych
-            a_x = acceleration + self.v_y * self.yaw_rate
-            a_y = (F_yf * np.cos(delta) + F_yr + F_gravity_lateral) / self.m - self.v_x * self.yaw_rate
+        move_dir = 1.0 if vx > 0.05 else (-1.0 if vx < -0.05 else 0.0)
+        Fx_f_req = drive_f - move_dir * brake_f
+        Fx_r_req = drive_r - move_dir * brake_r
 
-            # Naturalne tłumienie ruchu obrotowego (Yaw Damping)
-            # Ma na celu ograniczenie gwałtownych ruchów po odzyskaniu przyczepności
-            yaw_damping_coefficient = 1500.0
-            yaw_damping_torque = -yaw_damping_coefficient * self.yaw_rate
+        # Żądanie siły wzdłużnej większe niż mu * F_z = buksowanie kół napędowych albo blokada przy hamowaniu
+        long_slip = abs(Fx_f_req) > Fmax_f or abs(Fx_r_req) > Fmax_r
 
-            # Przyspieszenie kątowe powiększone o moment tłumiący
-            yaw_acceleration = (self.l_f * F_yf * np.cos(delta) - self.l_r * F_yr + yaw_damping_torque) / self.I_z
+        if speed < p.v_kinematic:
+            # ================= MODEL KINEMATYCZNY (mała prędkość) =================
+            Fx_f = min(max(Fx_f_req, -Fmax_f), Fmax_f)
+            Fx_r = min(max(Fx_r_req, -Fmax_r), Fmax_r)
+            F_x = Fx_f * math.cos(delta) + Fx_r - F_drag - F_roll + Fg_long
+            ax = F_x / m
+            vx_new = vx + ax * h
+            # Hamulec nie może rozpędzić pojazdu w przeciwną stronę
+            if brake > 0.0 and vx != 0.0 and vx_new * vx < 0.0:
+                vx_new = 0.0
+            if move_dir == 0.0 and brake > 0.0 and F_engine <= F_brake:
+                vx_new = 0.0
+            self.v_x = vx_new
+            self.v_y = 0.0
+            self.yaw_rate = self.v_x * math.tan(delta) / L
+            self.alpha_f = self.alpha_r = 0.0
+            self._update_ax(ax, h)
+            self._set_telemetry(Fx_f, Fx_r, 0.0, 0.0, 0.0, 0.0, F_zf, F_zr, Fmax_f, Fmax_r, long_slip)
+        else:
+            # ================= MODEL DYNAMICZNY =================
+            # Prędkość osi przedniej w układzie koła (uwzględnia skręt) i osi tylnej
+            v_lat_f = vy + p.l_f * r
+            v_lat_r = vy - p.l_r * r
+            cd, sd = math.cos(delta), math.sin(delta)
+            v_par_f = vx * cd + v_lat_f * sd
+            v_perp_f = -vx * sd + v_lat_f * cd
+            alpha_f = math.atan2(v_perp_f, max(abs(v_par_f), 0.5))
+            alpha_r = math.atan2(v_lat_r, max(abs(vx), 0.5))
 
-            # Całkowanie (Euler) - aktualizacja prędkości
-            self.v_x += a_x * dt
-            self.v_y += a_y * dt
-            self.yaw_rate += yaw_acceleration * dt
+            # Siła boczna z formuły Pacejki (wartość szczytowa D = mu * F_z) i koło tarcia:
+            # wektor (F_x, F_y) skalowany do |F| <= mu * F_z
+            Fx_f, F_yf = self._friction_circle(Fx_f_req, -Fmax_f * magic_formula(alpha_f, p.B_f, p.C_tire, p.E_tire),
+                                               Fmax_f)
+            Fx_r, F_yr = self._friction_circle(Fx_r_req, -Fmax_r * magic_formula(alpha_r, p.B_r, p.C_tire, p.E_tire),
+                                               Fmax_r)
 
-        # Aktualizacja pozycji globalnej
-        # Transformacja z układu lokalnego auta (v_x, v_y) na globalny (X, Y)
-        self.x += (self.v_x * np.cos(self.heading) - self.v_y * np.sin(self.heading)) * dt
-        self.y += (self.v_x * np.sin(self.heading) + self.v_y * np.cos(self.heading)) * dt
-        self.heading += self.yaw_rate * dt
+            # Siły i moment w układzie pojazdu (siły osi przedniej obrócone o kąt skrętu)
+            F_x = Fx_f * cd - F_yf * sd + Fx_r - F_drag - F_roll + Fg_long
+            F_y = Fx_f * sd + F_yf * cd + F_yr + Fg_lat
+            M_z = p.l_f * (Fx_f * sd + F_yf * cd) - p.l_r * F_yr - p.yaw_damping * r
+
+            ax = F_x / m
+            self.v_x = vx + (ax + vy * r) * h
+            self.v_y = vy + (F_y / m - vx * r) * h
+            self.yaw_rate = r + (M_z / p.I_z) * h
+
+            self.alpha_f, self.alpha_r = alpha_f, alpha_r
+            sliding = (long_slip or abs(alpha_f) > self.alpha_peak_f or abs(alpha_r) > self.alpha_peak_r)
+            self._update_ax(ax, h)
+            self._set_telemetry(Fx_f, Fx_r, F_yf, F_yr, alpha_f, alpha_r, F_zf, F_zr, Fmax_f, Fmax_r, sliding)
+
+        # --- Aktualizacja pozycji (układ pojazdu -> układ globalny) ---
+        self.x += (self.v_x * c_h - self.v_y * s_h) * h
+        self.y += (self.v_x * s_h + self.v_y * c_h) * h
+        self.heading += self.yaw_rate * h
+
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _friction_circle(Fx, Fy, F_max):
+        """Skaluje wektor siły opony do koła tarcia o promieniu F_max (kierunek zachowany)."""
+        mag = math.hypot(Fx, Fy)
+        if mag > F_max > 0.0:
+            k = F_max / mag
+            return Fx * k, Fy * k
+        return Fx, Fy
+
+    def _update_ax(self, ax, h):
+        """Filtr dolnoprzepustowy przyspieszenia wzdłużnego (opóźnienie przenoszenia masy przez zawieszenie)."""
+        k = min(1.0, h / max(self.p.load_transfer_tau, 1e-6))
+        self._ax_filtered += (ax - self._ax_filtered) * k
+
+    def _set_telemetry(self, Fx_f, Fx_r, F_yf, F_yr, alpha_f, alpha_r, F_zf, F_zr, Fmax_f, Fmax_r, sliding):
+        self.F_xf, self.F_xr, self.F_yf, self.F_yr = Fx_f, Fx_r, F_yf, F_yr
+        self.F_zf, self.F_zr = F_zf, F_zr
+        self.grip_usage_f = math.hypot(Fx_f, F_yf) / max(Fmax_f, 1e-6)
+        self.grip_usage_r = math.hypot(Fx_r, F_yr) / max(Fmax_r, 1e-6)
+        self.sliding = bool(sliding)
+
+    @property
+    def grip_usage(self) -> float:
+        """Większe z wykorzystań przyczepności osi (1.0 = jazda na granicy przyczepności)."""
+        return max(self.grip_usage_f, self.grip_usage_r)
 
     def get_corners(self):
         """Zwraca współrzędne narożników pojazdu"""
@@ -254,13 +325,10 @@ class DynamicCar:
         dx = [L, L, -L, -L]
         dy = [W, -W, -W, W]
         corners = []
-        c = np.cos(self.heading)
-        s = np.sin(self.heading)
+        c = math.cos(self.heading)
+        s = math.sin(self.heading)
         for i in range(4):
             cx = self.x + (dx[i] * c - dy[i] * s)
             cy = self.y + (dx[i] * s + dy[i] * c)
             corners.append((cx, cy))
         return corners
-
-
-
