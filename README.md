@@ -237,3 +237,9 @@ simulation/
 models/        zapisane genomy / modele
 results/       wyniki ewaluacji i wykresy
 ```
+
+## Podziękowania
+
+Projekt powstał w ramach pracy inżynierskiej na Wydziale Elektroniki, Telekomunikacji i Informatyki
+Politechniki Gdańskiej (autorzy: Jakub Marczak, Maciej Kowalczyk). Dziękujemy promotorowi,
+dr. hab. inż. Piotrowi Mironowiczowi, za opiekę nad pracą.
