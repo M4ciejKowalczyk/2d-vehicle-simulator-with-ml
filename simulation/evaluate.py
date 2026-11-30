@@ -87,7 +87,8 @@ class HumanAgent:
         self.inputs = HumanInput(deadzone=0.1)
 
     def act(self, obs):
-        return np.array(self.inputs.get_inputs(), dtype=np.float32)
+        speed = float(obs[23]) * 40.0  # v_x z obserwacji (normalizacja CarEnv.MAX_SPEED_NORM = 40 m/s)
+        return np.array(self.inputs.get_inputs(speed=speed), dtype=np.float32)
 
 
 def load_agent(algo: str, model_path: str | None, neat_config: str):

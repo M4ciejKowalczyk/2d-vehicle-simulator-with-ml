@@ -79,10 +79,14 @@ Wynik `python -m simulation.physics_check` (płaska, jednorodna nawierzchnia):
   * `combined`: `[skręt, a]`, gdzie `a > 0` to gaz, a `a < 0` to hamulec.
   Tryb jest zapisywany w modelu (PPO: wymiar przestrzeni akcji, NEAT: atrybut genomu), a ewaluacja dobiera go sama.
 * **Nagroda**: postęp wzdłuż toru [m] − drobne kary za poślizg boczny, szarpanie kierownicą i czas;
-  −10 za wyjazd poza tor (2 koła na trawie), −5 za utknięcie (3 s poniżej 1 m/s) albo jazdę pod prąd
-  (cofnięcie o 30 m względem najlepszego postępu); każde z tych zdarzeń kończy epizod.
+  −100 za wyjazd poza tor (2 koła na trawie) i −100 za utknięcie (3 s poniżej 1 m/s) albo jazdę pod prąd
+  (cofnięcie o 30 m względem najlepszego postępu); każde z tych zdarzeń kończy epizod. Wcześniejsze kary
+  (−10 / −5) przy realnej przyczepności sprawiały, że dla PPO (γ = 0.99) wypadnięcie z toru było prawie
+  bezkosztowe w porównaniu z szybką jazdą, a przy nierównych karach agent uczył się zatrzymywać przed
+  zakrętami. Kary można zmienić parametrami `offtrack_penalty`, `stop_penalty` (opcjonalnie `slide_penalty`).
 * **Losowy start na trasie** (`random_start=True`, domyślnie w treningu PPO i NEAT): losowy punkt linii
-  środkowej, przesunięcie boczne, kurs wzdłuż toru i prędkość 0-12 m/s. Bez tego agenci długo utykali na pierwszym
+  środkowej, przesunięcie boczne, kurs wzdłuż toru i prędkość 0-12 m/s (30% startów z postoju - polityka
+  musi umieć ruszyć z miejsca, tak jak w ewaluacji). Bez tego agenci długo utykali na pierwszym
   ciasnym zakręcie po długiej prostej (lokalne optimum „pełny gaz i wypadnięcie”). Ewaluacja zawsze startuje
   z linii startu, z miejsca.
 * `info` zawiera m.in. `progress`, `laps`, `lap_times`, `sliding_frac` (udział czasu w poślizgu: któraś oś
@@ -118,9 +122,18 @@ python -m simulation.train_neat --scenario track_02 gen_01 gen_02 --max-env-step
 
 Przydatne opcje: `--action-mode separate|combined`, `--no-random-start`, `--mu-scale-range 0.4 1.0` (losowa
 przyczepność w każdym epizodzie - trening odporności na zmienną trakcję), `--save-dir`, PPO: `--ent-coef`
-(domyślnie 0.01) i `--log-std-init` (domyślnie -1.0; mniejszy początkowy szum akcji - przy -0.5 agent ciągle
-wpadał w poślizg), NEAT: `--fitness reward|distance`
+(domyślnie 0.01), `--gamma` (domyślnie 0.995 - dłuższy horyzont, potrzebny do nauki hamowania przed
+zakrętami), `--log-std-init` (domyślnie -1.0) i `--log-std-init-steer` (domyślnie -2.0; przy dużej prędkości
+kilka stopni skrętu kół to ~1 g przyspieszenia bocznego, więc szum eksploracji na skręcie musi być mały),
+NEAT: `--fitness reward|distance`
 (domyślnie `reward` = ten sam sygnał co PPO), `--episodes-per-genome`, `--randomize-spawn`.
+
+**Curriculum przyczepności** (`--mu-curriculum 2.0 --curriculum-frac 0.5`, obie metody): trening zaczyna się przy
+dwukrotnie większej przyczepności i w pierwszej połowie budżetu schodzi liniowo do docelowej (1.0 albo przedział
+z `--mu-scale-range`). Bez tego PPO długo utyka na pierwszym ciasnym zakręcie: wjeżdża za szybko, przednie koła
+przekraczają szczyt charakterystyki opony i auto wypada z toru; przy większym μ zakręt da się pokonać szybciej,
+a potem agent stopniowo uczy się wcześniej hamować. PPO ma też opcję `--use-sde` (gSDE - szum eksploracji
+skorelowany w czasie).
 
 NEAT zapisuje w katalogu wyników `neat_log.csv` (fitness, kroki, czas, postęp, **liczba neuronów ukrytych
 i połączeń, liczba gatunków**) oraz `history/gen_XXX.pkl` (najlepszy genom każdej generacji).

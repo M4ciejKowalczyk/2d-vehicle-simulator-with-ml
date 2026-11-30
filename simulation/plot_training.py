@@ -57,7 +57,7 @@ def plot_group(axes, runs, color, label, aggregate):
         grid = np.linspace(0, x_max, 200)
         ys = np.array([np.interp(grid, r[0], np.maximum.accumulate(r[2])) for r in runs])
         mean, std = ys.mean(0), ys.std(0)
-        axes[0].plot(grid, mean, color=color, label=f"{label} (średnia z {len(runs)} przebiegów)")
+        axes[0].plot(grid, mean, color=color, label=f"{label}, średnia z {len(runs)} przebiegów")
         axes[0].fill_between(grid, mean - std, mean + std, color=color, alpha=0.2)
         for x, t, y in runs:
             axes[1].plot(t, y, color=color, alpha=0.5)
@@ -90,20 +90,25 @@ def main():
     plot_group(axes, ppo_runs, "#2a6fdb", "PPO", args.aggregate)
     plot_group(axes, neat_runs, "#e07b00", "NEAT (najlepszy osobnik)", args.aggregate)
 
+    ymax = axes[0].get_ylim()[1]
     for ax in axes:
-        if args.lap_length and args.metric == "progress":
-            for k in range(1, 6):
-                ax.axhline(k * args.lap_length, color="#999", lw=0.6, ls="--")
-        if args.metric == "lap_frac":
-            for k in range(1, 6):
-                ax.axhline(k, color="#999", lw=0.6, ls="--")
+        step = args.lap_length if (args.lap_length and args.metric == "progress") else (
+            1.0 if args.metric == "lap_frac" else None)
+        if step:
+            for k in range(1, 20):
+                if k * step < ymax:
+                    ax.axhline(k * step, color="#999", lw=0.6, ls="--")
+        ax.set_ylim(top=ymax)
         ax.grid(alpha=0.3)
-        ax.legend(loc="lower right")
+        ax.legend(loc="upper left", fontsize=9)
+    if args.aggregate:
+        axes[0].set_title("średnia $\\pm$ odch. std., najlepszy dotychczasowy wynik", fontsize=10)
+        axes[1].set_title("poszczególne przebiegi", fontsize=10)
     axes[0].set_xlabel("kroki środowiska")
     axes[1].set_xlabel("czas treningu [min]")
     axes[0].set_ylabel("postęp w epizodzie [okrążenia]" if args.metric == "lap_frac"
                        else "postęp wzdłuż toru w epizodzie [m]")
-    fig.suptitle("Krzywe uczenia: PPO vs NEAT" + (" (najlepszy dotychczasowy wynik)" if args.aggregate else ""))
+    fig.suptitle("Krzywe uczenia: PPO vs NEAT")
     fig.tight_layout()
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     fig.savefig(args.out, dpi=150)

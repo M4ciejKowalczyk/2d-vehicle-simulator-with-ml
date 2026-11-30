@@ -129,8 +129,8 @@ def draw(genome, config, out_path, log_path=None, title=None):
     ax.set_xlim(-0.45, 1.2)
     ax.axis("off")
     n_nodes, n_conns = genome.size()
-    ax.set_title(title or f"Topologia NEAT: {len(hidden)} neuronów ukrytych, {n_conns} aktywnych połączeń, "
-                          f"{len(used)}/{n_in} wejść wykorzystanych", fontsize=10)
+    ax.set_title(title or f"Topologia NEAT - neurony ukryte: {len(hidden)}, aktywne połączenia: {n_conns}, "
+                          f"wykorzystane wejścia: {len(used)}/{n_in}", fontsize=10)
 
     if log_path:
         with open(log_path, newline="") as f:
@@ -149,7 +149,8 @@ def draw(genome, config, out_path, log_path=None, title=None):
             ax3.set_ylabel("aktywne połączenia")
             h1, l1 = ax2.get_legend_handles_labels()
             h2, l2 = ax3.get_legend_handles_labels()
-            ax2.legend(h1 + h2, l1 + l2, fontsize=8, loc="upper left")
+            ax3.legend(h1 + h2, l1 + l2, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=2,
+                       framealpha=1.0)
         ax2.set_xlabel("generacja")
         ax2.set_ylabel("neurony ukryte")
         ax2.set_title("Złożoność sieci w kolejnych generacjach", fontsize=10)
