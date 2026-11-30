@@ -46,7 +46,7 @@ def main():
     ffmpeg = subprocess.Popen(
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
          "-r", str(fps), "-i", "-", "-vf", "scale=960:-2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-         "-crf", "23", args.out],
+         "-crf", "23", "-preset", "veryfast", args.out],
         stdin=subprocess.PIPE,
     )
     n_frames = int(args.seconds * fps)
