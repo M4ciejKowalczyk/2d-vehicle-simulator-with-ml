@@ -252,11 +252,20 @@ def main():
     ap.add_argument("--series", nargs="+", required=True, help="ETYKIETA=katalog, np. A=experiments/v2")
     ap.add_argument("--out", default="results/raport")
     ap.add_argument("--reference", default="track_02")
+    ap.add_argument("--human", default=None,
+                    help="CSV z przejazdami człowieka (evaluate --algo human), dołączany do pierwszej serii")
     args = ap.parse_args()
     series = [tuple(s.split("=", 1)) for s in args.series]
     labels = [s for s, _ in series]
     os.makedirs(args.out, exist_ok=True)
     rows = load(series)
+    if args.human and os.path.exists(args.human):
+        with open(args.human, newline="") as fh:
+            for r in csv.DictReader(fh):
+                r["series"] = labels[0]
+                r["algo"] = "human"
+                rows.append(r)
+        print(f"Dołączono przejazdy człowieka z {args.human}")
     pm = per_model(rows)
     scenarios = sorted({k[2] for k in pm}, key=lambda s: list(TRACK_TEX).index(s) if s in TRACK_TEX else 99)
     mus = sorted({k[3] for k in pm}, reverse=True)
