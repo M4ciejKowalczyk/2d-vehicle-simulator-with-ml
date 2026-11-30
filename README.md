@@ -154,18 +154,34 @@ python -m simulation.baseline_controller --scenario track_02 track_02_zones --mu
 Miary: odsetek ukończonych okrążeń, liczba okrążeń, czas 1. i najlepszego okrążenia, wyjazdy, postęp, średnia
 prędkość, poślizg boczny, **udział czasu w poślizgu**, **średnie wykorzystanie przyczepności**, suma nagrody.
 
-## Seria eksperymentów (rozdział z badaniami)
+## Seria eksperymentów (rozdział 7 pracy)
+
+Badania z pracy to dwie serie po 5 ziaren × (PPO + NEAT), 1,5 mln kroków środowiska na przebieg:
+seria A przy nominalnej przyczepności (`experiments/v2`) i seria B z przyczepnością losowaną w każdym
+epizodzie z przedziału ×0,5-1,0 (`experiments/v2_mu`). Ocena: 5 tras × μ ×{1; 0,75; 0,5} × 5 przejazdów
+oraz regulator referencyjny.
 
 ```bash
+# obie serie naraz (na komputerze z 24 wątkami ok. 1 h); po przerwaniu wystarczy uruchomić ponownie
+python -m simulation.run_all_series --seeds 0 1 2 3 4 --jobs 11
+
+# pojedyncza seria
+python -m simulation.run_experiments --out experiments/v2 --seeds 0 1 2 3 4 --baseline --resume
+python -m simulation.run_experiments --out experiments/v2_mu --seeds 0 1 2 3 4 --train-mu-range 0.5 1.0 --resume
 python -m simulation.run_experiments --dry-run                      # podgląd poleceń
-python -m simulation.run_experiments --out experiments/v2           # 3 ziarna x (PPO + NEAT), 2 mln kroków każdy
-python -m simulation.run_experiments --out experiments/v2 --resume  # wznowienie po przerwaniu
+
+# tablice LaTeX i wykresy do rozdziału 7
+python -m simulation.report --series A=experiments/v2 B=experiments/v2_mu --out results/raport_v2
 ```
 
-W katalogu serii powstają: modele, `eval.csv` (trasy testowe × mnożniki μ × 5 przejazdów), `training_curves.png`
-(średnia ± odch. std. po ziarnach), `neat_topology_sX.png` oraz `summary.md` (tabela zbiorcza; jeśli w katalogu
-jest `human.csv`, wynik człowieka też do niej trafia). Porównanie jest uczciwe względem kroków środowiska; czas
-treningu tylko przy tej samej liczbie rdzeni dla obu metod (`--workers`).
+Na Windows to samo robi `uruchom_badania.bat` (tworzy `.venv`, instaluje biblioteki, uruchamia obie serie;
+stan w `STATUS_BADAN.txt`), a przejazd człowieka - `jazda_czlowieka.bat` (wynik w `experiments/czlowiek.csv`).
+
+W katalogu serii powstają: modele, `eval.csv` (trasy × mnożniki μ × przejazdy), `training_curves.png`
+(średnia ± odch. std. po ziarnach), `neat_topology_sX.png` oraz `summary.md`. `report.py` tworzy
+`tab_referencyjna.tex`, `tab_trakcja.tex`, `tab_generalizacja.tex`, `tab_trening.tex`, wykresy
+`trakcja.png`, `czasy_okrazen.png`, `miejsca_awarii.png` oraz `podsumowanie.json`. Porównanie jest uczciwe
+względem kroków środowiska i zasobów: każdy przebieg korzysta z jednego wątku (`--workers 1`).
 
 ## Analiza topologii NEAT
 
@@ -185,15 +201,13 @@ od linii startu. Linia startu przechodzi przez `spawn_point` prostopadle do kier
 i mierzy okrążenia. `TrackProgress.centerline()` daje przybliżoną linię środkową (losowy start, regulator
 referencyjny, generator stref).
 
-## Wyniki wstępne na nowej fizyce
+## Wyniki (seria z 30.11.2026)
 
-`models/wstepne_v2/neat_track_02/` - NEAT po 40 generacjach (0.8 mln kroków, 5.6 min na 1 rdzeniu):
-pełne okrążenia `track_02` (najlepsze średnio 39.3 s; regulator referencyjny 38.8 s) i niewidzianych
-`gen_01`, `gen_02` (100%) oraz `gen_04` (67%), ale odpada przy obniżonym μ i na strefach (trenowany tylko
-przy μ = 1) - wyniki w `eval.csv` obok, topologia sieci w `topologia.png`.
-Podgląd: `python -m simulation.train_neat --play --model models/wstepne_v2/neat_track_02/best_neat_genome.pkl`.
-PPO w krótkich testach (do 0.6 mln kroków, 1 środowisko) uczy się wolniej - najpierw musi odkryć hamowanie
-przed pierwszym ciasnym zakrętem po długiej prostej; do pracy trening 2+ mln kroków na 8 środowiskach.
+Trasa treningowa przy nominalnej przyczepności: PPO ukończyło 92% przejazdów (najlepsze okrążenie średnio
+30,4 s), NEAT 84% (40,6 s), regulator referencyjny 100% (39,0 s). NEAT trenuje się ok. 2,4× krócej
+(7,5 vs 18,3 min na 1,5 mln kroków) i daje sieci o kilkunastu parametrach (PPO: 6275). Modele trenowane przy
+jednej przyczepności zawodzą przy μ ×0,75; losowanie przyczepności w treningu (seria B) poprawia odporność.
+Szczegóły i testy statystyczne: rozdział 7 pracy, tablice w `results/raport_v2`.
 
 ## Modele z poprzedniej wersji fizyki
 
