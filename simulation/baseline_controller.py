@@ -85,6 +85,11 @@ class PurePursuitDriver:
             v_target = min(v_target, math.sqrt(v_corner ** 2 + 2.0 * decel * s_ahead))
         err = v_target - car.v_x
         throttle = float(np.clip(0.5 * err, 0.0, 1.0))
+        # gaz ograniczany przy dużym skręcie i przy uślizgu tyłu (napęd na tylną oś): część przyczepności
+        # tylnej osi musi zostać na siłę boczną, inaczej pełny gaz w zakręcie obraca pojazd
+        throttle *= max(0.25, 1.0 - 0.7 * abs(steer))
+        if abs(car.v_y) > 1.5:
+            throttle = min(throttle, 0.2)
         brake = float(np.clip(-0.4 * err, 0.0, 1.0))
         return np.array([steer, throttle, brake], dtype=np.float32)
 

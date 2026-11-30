@@ -156,7 +156,18 @@ class DynamicCar:
         terrain = track_object.get_terrain_physics(self.x, self.y)
         self.mu = float(terrain.mu)
 
-        n_sub = max(1, int(math.ceil(dt / self.p.max_substep - 1e-9)))
+        # Podkrok: nie dłuższy niż max_substep, a przy bardzo sztywnych oponach (duże mu, mała prędkość)
+        # krótszy, tak by jawny Euler dla dynamiki bocznej pozostał stabilny i bez oscylacji (h*lambda >= -1)
+        p = self.p
+        stiff = (p.B_f * p.C_tire * self.mu * GRAVITY * p.m * p.l_r / self.wheelbase
+                 + p.B_r * p.C_tire * self.mu * GRAVITY * p.m * p.l_f / self.wheelbase)
+        v_ref = max(math.hypot(self.v_x, self.v_y), p.v_kinematic)
+        h_max = p.max_substep
+        if stiff > 0.0:
+            h_max = min(h_max, p.m * v_ref / stiff,
+                        p.I_z * v_ref / (p.l_f ** 2 * stiff * p.l_r / self.wheelbase
+                                         + p.l_r ** 2 * stiff * p.l_f / self.wheelbase))
+        n_sub = max(1, int(math.ceil(dt / h_max - 1e-9)))
         h = dt / n_sub
         for _ in range(n_sub):
             self._substep(steering, throttle, brake, terrain, h)

@@ -29,6 +29,8 @@ class Scenario:
 SCENARIOS = {
     # Trasa referencyjna (ta sama, na której trenowany był NEAT)
     "track_02": Scenario(image="track_02.png", spawn=(40.0, 60.0, 1.57)),
+    # Trasa referencyjna bez plam lodu (sama geometria, asfalt) - do badań pomocniczych
+    "track_02_clean": Scenario(image="track_02_clean.png", spawn=(40.0, 60.0, 1.57)),
     # Trasa referencyjna z lokalnymi strefami: mokry asfalt i żwir w zakrętach, lód na prostej
     # (ta sama geometria i linia startu co track_02; plik z simulation.track_generator zones)
     "track_02_zones": Scenario(image="track_02_zones.png", spawn=(40.0, 60.0, 1.57)),
@@ -54,6 +56,17 @@ def _register_generated() -> None:
 
 
 _register_generated()
+
+
+def curriculum_mu_range(progress: float, start: float, final=(1.0, 1.0), frac: float = 0.5):
+    """
+    Curriculum przyczepności: w pierwszej części treningu (ułamek `frac` budżetu) przedział mnożnika mu
+    przechodzi liniowo od (start, start) do `final`, potem pozostaje równy `final`.
+    :param progress: postęp treningu w [0, 1] (kroki środowiska / budżet)
+    """
+    q = min(1.0, max(0.0, progress / frac)) if frac > 0 else 1.0
+    lo, hi = final
+    return (start + (lo - start) * q, start + (hi - start) * q)
 
 
 def make_track(name: str, mu_scale: float = 1.0) -> Track:

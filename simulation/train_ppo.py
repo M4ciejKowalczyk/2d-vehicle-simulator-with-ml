@@ -25,7 +25,7 @@ import time
 
 import numpy as np
 
-from simulation.scenarios import SCENARIOS, make_env
+from simulation.scenarios import SCENARIOS, curriculum_mu_range, make_env
 
 EP_INFO_KEYS = ("progress", "laps", "offtrack", "stuck", "wrong_way", "sliding_frac")
 
@@ -161,7 +161,34 @@ def make_callbacks(args, save_dir: str):
             if self.render_env is not None:
                 self.render_env.close()
 
-    return [EpisodeStatsCallback(), ProgressEvalCallback()]
+    class MuCurriculumCallback(BaseCallback):
+        """Curriculum przyczepności: co 2048 kroków aktualizuje przedział mnożnika mu w środowiskach."""
+
+        def __init__(self):
+            super().__init__()
+            self.last = -10 ** 9
+
+        def _update(self):
+            final = tuple(args.mu_scale_range) if args.mu_scale_range else (1.0, 1.0)
+            rng = curriculum_mu_range(self.num_timesteps / args.steps, args.mu_curriculum, final,
+                                      args.curriculum_frac)
+            self.training_env.env_method("set_mu_scale_range", rng)
+            self.logger.record("train/mu_scale_lo", rng[0])
+            self.logger.record("train/mu_scale_hi", rng[1])
+
+        def _on_training_start(self) -> None:
+            self._update()
+
+        def _on_step(self) -> bool:
+            if self.num_timesteps - self.last >= 2048:
+                self.last = self.num_timesteps
+                self._update()
+            return True
+
+    callbacks = [EpisodeStatsCallback(), ProgressEvalCallback()]
+    if args.mu_curriculum is not None:
+        callbacks.append(MuCurriculumCallback())
+    return callbacks
 
 
 # ---------------------------------------------------------------------------
@@ -208,11 +235,19 @@ def train(args) -> None:
         clip_range=args.clip_range,
         ent_coef=args.ent_coef,
         policy_kwargs=policy_kwargs,
+        use_sde=args.use_sde,
+        sde_sample_freq=args.sde_sample_freq,
         tensorboard_log=tb_log,
         seed=args.seed,
         device="cpu",
         verbose=1,
     )
+
+    # Osobny (mniejszy) początkowy szum dla skrętu: przy dużej prędkości nawet kilka stopni skrętu kół
+    # zmienia przyspieszenie boczne o ~1 g, więc szum eksploracji na skręcie powodowałby ciągłe poślizgi
+    if args.log_std_init_steer is not None and not args.use_sde:
+        with torch.no_grad():
+            model.policy.log_std[0] = args.log_std_init_steer
 
     run_info = {k: v for k, v in vars(args).items()}
     run_info["save_dir"] = save_dir
@@ -276,6 +311,10 @@ def parse_args():
                    help="Start zawsze z linii startu (domyślnie trening startuje w losowym miejscu trasy)")
     p.add_argument("--mu-scale-range", nargs=2, type=float, default=None, metavar=("MIN", "MAX"),
                    help="Losowy mnożnik przyczepności w każdym epizodzie treningowym, np. 0.4 1.0")
+    p.add_argument("--mu-curriculum", type=float, default=None, metavar="START",
+                   help="Curriculum: trening zaczyna się przy mnożniku mu = START (np. 2.0) i schodzi liniowo do "
+                        "docelowego (1.0 albo --mu-scale-range) w pierwszej części budżetu (--curriculum-frac)")
+    p.add_argument("--curriculum-frac", type=float, default=0.5, help="Ułamek budżetu na curriculum")
     p.add_argument("--eval-every", type=int, default=25_000, help="Co ile kroków ewaluacja")
     p.add_argument("--render-every", type=int, default=100_000, help="Co ile kroków podgląd w Pygame (0 = wyłącz)")
     p.add_argument("--save-dir", default=None)
@@ -285,12 +324,19 @@ def parse_args():
     p.add_argument("--n-steps", type=int, default=1024, help="Kroki na środowisko w jednym rolloucie")
     p.add_argument("--batch-size", type=int, default=256)
     p.add_argument("--n-epochs", type=int, default=10)
-    p.add_argument("--gamma", type=float, default=0.99)
+    p.add_argument("--gamma", type=float, default=0.995,
+                   help="Współczynnik dyskontowania (0.995 -> horyzont ~8 s; przy 0.99 wypadnięcie z toru "
+                        "było dla agenta prawie bezkosztowe w porównaniu z szybką jazdą)")
     p.add_argument("--gae-lambda", type=float, default=0.95)
     p.add_argument("--clip-range", type=float, default=0.2)
     p.add_argument("--ent-coef", type=float, default=0.01,
                    help="Bonus entropii (podtrzymuje eksplorację, m.in. hamowania przed zakrętami)")
     p.add_argument("--hidden", type=int, default=64, help="Neurony w każdej z 2 warstw ukrytych")
+    p.add_argument("--log-std-init-steer", type=float, default=-2.0,
+                   help="Początkowy log odchylenia dla skrętu (domyślnie -2.0 -> std 0.14); None = jak pozostałe")
+    p.add_argument("--use-sde", action="store_true",
+                   help="gSDE: szum eksploracji zależny od stanu i skorelowany w czasie (zamiast niezależnego co krok)")
+    p.add_argument("--sde-sample-freq", type=int, default=4, help="Co ile kroków losować nową macierz szumu gSDE")
     p.add_argument("--log-std-init", type=float, default=-1.0,
                    help="Początkowy log odchylenia akcji (-1.0 -> std 0.37; przy -0.5 szum skrętu powodował ciągłe poślizgi)")
     # Odtwarzanie

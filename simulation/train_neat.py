@@ -35,7 +35,7 @@ import time
 import neat
 import numpy as np
 
-from simulation.scenarios import SCENARIOS, make_env
+from simulation.scenarios import SCENARIOS, curriculum_mu_range, make_env
 
 DEFAULT_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", "neat_config.txt")
 STEER = 0  # indeks skrętu w akcji (w obu trybach pierwsza składowa)
@@ -101,7 +101,9 @@ def run_genome_episode(net, env, seed=None, fitness_mode="reward"):
         prev_steer = float(action[STEER])
 
     if fitness_mode == "reward":
-        return max(0.0, float(total_reward)), info
+        # Bez obcinania do zera: przy dużej karze za wyjazd wiele słabych sieci miałoby fitness 0
+        # i selekcja nie odróżniałaby ich od siebie (neat-python obsługuje ujemny fitness)
+        return float(total_reward), info
 
     # Pierwotna funkcja fitness (droga wzdłuż osi auta)
     distance = info["distance"]
@@ -115,7 +117,10 @@ def run_genome_episode(net, env, seed=None, fitness_mode="reward"):
 
 def _eval_genome_task(task):
     """Ocena jednego genomu na wszystkich trasach treningowych (funkcja dla puli procesów)."""
-    genome_id, genome, generation = task
+    genome_id, genome, generation, mu_range = task
+    if mu_range is not None:
+        for env in _WORKER["envs"]:
+            env.set_mu_scale_range(mu_range)
     net = neat.nn.FeedForwardNetwork.create(genome, _WORKER["config"])
     fits, progress, lap_frac, laps, steps = [], [], [], [], 0
     for si, env in enumerate(_WORKER["envs"]):
@@ -146,7 +151,8 @@ class NeatTrainer:
 
     def __init__(self, config_path, scenarios, max_steps=1500, render_every_n_gen=5, save_dir="./models",
                  fitness_mode="reward", episodes_per_genome=1, randomize_spawn=False, workers=1,
-                 save_history=True, action_mode="separate", random_start=False, mu_scale_range=None):
+                 save_history=True, action_mode="separate", random_start=False, mu_scale_range=None,
+                 mu_curriculum=None, curriculum_frac=0.5, budget_steps=None, max_generations=None):
         self.config_path = config_path
         self.action_mode = action_mode
         self.config = load_config(config_path, action_mode)
@@ -174,6 +180,11 @@ class NeatTrainer:
             self.pool = None
             _init_worker(*init_args)
 
+        self.mu_scale_range = mu_scale_range
+        self.mu_curriculum = mu_curriculum
+        self.curriculum_frac = curriculum_frac
+        self.budget_steps = budget_steps
+        self.max_generations = max_generations
         self.render_env = None
         self.generation = 0
         self.cum_env_steps = 0
@@ -183,7 +194,17 @@ class NeatTrainer:
     def eval_genomes(self, genomes, config):
         self.generation += 1
         gen_start = time.perf_counter()
-        tasks = [(gid, g, self.generation) for gid, g in genomes]
+        mu_range = None
+        if self.mu_curriculum is not None:
+            # postęp treningu: kroki / budżet (albo generacje / limit generacji)
+            if self.budget_steps:
+                progress = self.cum_env_steps / self.budget_steps
+            else:
+                progress = (self.generation - 1) / max(1, self.max_generations or 1)
+            final = tuple(self.mu_scale_range) if self.mu_scale_range else (1.0, 1.0)
+            mu_range = curriculum_mu_range(progress, self.mu_curriculum, final, self.curriculum_frac)
+            print(f"  [curriculum] mnożnik mu w generacji {self.generation}: {mu_range[0]:.2f}-{mu_range[1]:.2f}")
+        tasks = [(gid, g, self.generation, mu_range) for gid, g in genomes]
         if self.pool is not None:
             results = self.pool.map(_eval_genome_task, tasks, chunksize=max(1, len(tasks) // (4 * self.workers)))
         else:
@@ -268,6 +289,10 @@ def run_training(args) -> None:
         action_mode=args.action_mode,
         random_start=not args.no_random_start,
         mu_scale_range=tuple(args.mu_scale_range) if args.mu_scale_range else None,
+        mu_curriculum=args.mu_curriculum,
+        curriculum_frac=args.curriculum_frac,
+        budget_steps=args.max_env_steps,
+        max_generations=args.gens,
     )
     population = neat.Population(trainer.config, seed=args.seed)
     trainer.population = population
@@ -340,6 +365,9 @@ def parse_args():
                    help="Start zawsze z linii startu (domyślnie trening startuje w losowym miejscu trasy, jak w PPO)")
     p.add_argument("--mu-scale-range", nargs=2, type=float, default=None, metavar=("MIN", "MAX"),
                    help="Losowy mnożnik przyczepności w każdym epizodzie treningowym, np. 0.4 1.0")
+    p.add_argument("--mu-curriculum", type=float, default=None, metavar="START",
+                   help="Curriculum: start przy mnożniku mu = START, liniowo do docelowego w części budżetu")
+    p.add_argument("--curriculum-frac", type=float, default=0.5, help="Ułamek budżetu (kroków) na curriculum")
     p.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1),
                    help="Liczba procesów oceniających populację równolegle (1 = bez równoległości)")
     p.add_argument("--seed", type=int, default=0, help="Ziarno losowe (populacja początkowa i mutacje)")

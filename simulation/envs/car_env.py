@@ -42,7 +42,11 @@ class CarEnv(gym.Env):
         action_mode: str = "separate",
         random_start: bool = False,
         random_start_max_speed: float = 12.0,
+        random_start_standing_prob: float = 0.3,
         mu_scale_range: Tuple[float, float] | None = None,
+        slide_penalty: float = 0.0,
+        offtrack_penalty: float = 100.0,
+        stop_penalty: float = 100.0,
     ):
         """
         :param track: Ziniacjalizowany obiekt klasy Track (współdzielony między środowiskami).
@@ -65,6 +69,11 @@ class CarEnv(gym.Env):
                              bocznym, kursem wzdłuż toru i prędkością początkową z [0, random_start_max_speed] m/s.
                              Agent częściej trafia na różne zakręty z różną prędkością. Pomiar czasu okrążeń
                              ma sens tylko przy starcie z linii startu (random_start=False, ewaluacja).
+                             Odsetek random_start_standing_prob startów odbywa się z postoju.
+        :param slide_penalty: kara za każdy krok jazdy w poślizgu (któraś oś za szczytem charakterystyki opony);
+                              domyślnie 0 (wyłączona).
+        :param offtrack_penalty: kara za wyjazd poza tor (koniec epizodu); ~ równowartość tylu metrów postępu
+        :param stop_penalty: kara za utknięcie albo jazdę pod prąd (koniec epizodu)
         :param mu_scale_range: (trening) (min, max) - w każdym epizodzie przyczepność wszystkich nawierzchni
                                mnożona przez losową wartość z tego przedziału (randomizacja warunków).
         """
@@ -81,7 +90,11 @@ class CarEnv(gym.Env):
         self.vehicle_params = vehicle_params
         self.random_start = random_start
         self.random_start_max_speed = random_start_max_speed
+        self.random_start_standing_prob = random_start_standing_prob
         self.mu_scale_range = mu_scale_range
+        self.slide_penalty = slide_penalty
+        self.offtrack_penalty = offtrack_penalty
+        self.stop_penalty = stop_penalty
         self._base_surface_config = dict(track.surface_config)
         self.mu_scale = 1.0
 
@@ -201,6 +214,7 @@ class CarEnv(gym.Env):
         self.current_step += 1
         step_distance = 0.0
         offtrack = False
+        sliding_frames = 0
 
         for _ in range(self.frame_skip):
             self.car.step(steering, throttle, brake, self.track, dt=self.dt)
@@ -208,6 +222,7 @@ class CarEnv(gym.Env):
             self.physics_frames += 1
             if self.car.sliding:
                 self.sliding_time += self.dt
+                sliding_frames += 1
 
             # Dystans pokonany do przodu w tym pod-kroku
             if self.car.v_x > 0:
@@ -254,6 +269,10 @@ class CarEnv(gym.Env):
         slip_penalty = abs(self.car.v_y) * 0.02 * effective_dt
         reward -= slip_penalty
 
+        # 2b. Kara za jazdę w poślizgu (któraś oś za szczytem charakterystyki opony) - sygnał "przesadziłeś
+        #     z prędkością lub skrętem" pojawia się zanim pojazd wypadnie z toru
+        reward -= self.slide_penalty * sliding_frames / self.frame_skip
+
         # 3. Kara za gwałtowne szarpanie kierownicą (promuje płynność sterowania)
         steer_jerk = abs(steering - float(self.prev_action[self.ACTION_STEER]))
         reward -= steer_jerk * 0.05
@@ -264,10 +283,10 @@ class CarEnv(gym.Env):
         # Warunki końca epizodu
         terminated = False
         if offtrack:
-            reward -= 10.0  # Kara za wypadnięcie z trasy
+            reward -= self.offtrack_penalty  # Kara za wypadnięcie z trasy
             terminated = True
         elif stuck or wrong_way:
-            reward -= 5.0  # Kara za zatrzymanie się / utknięcie albo jazdę pod prąd
+            reward -= self.stop_penalty  # Kara za zatrzymanie się / utknięcie albo jazdę pod prąd
             terminated = True
 
         truncated = self.current_step >= self.max_episode_steps
@@ -284,6 +303,14 @@ class CarEnv(gym.Env):
 
 
 
+    def set_mu_scale_range(self, mu_scale_range):
+        """Zmienia przedział losowania mnożnika przyczepności (od następnego reset); None = bez zmian mu."""
+        self.mu_scale_range = tuple(mu_scale_range) if mu_scale_range is not None else None
+        if self.mu_scale_range is None:
+            self.track.surface_config = dict(self._base_surface_config)
+            self.sensor._mu_lookup = None
+            self.mu_scale = 1.0
+
     def _sample_track_start(self):
         """Losowy punkt startowy na linii środkowej (przesunięcie boczne, kurs wzdłuż toru, prędkość)."""
         pts = self.progress.centerline(2.0)
@@ -298,6 +325,9 @@ class CarEnv(gym.Env):
             heading += float(self.np_random.uniform(-0.1, 0.1))
             probe = DynamicCar(x=x, y=y, heading=heading)
             if not self.track.is_offtrack(probe.get_corners(), self.offtrack_surface_ids, 1):
+                # część startów z postoju - polityka musi umieć ruszyć z miejsca (tak startuje ewaluacja)
+                if self.np_random.uniform() < self.random_start_standing_prob:
+                    return x, y, heading, 0.0
                 return x, y, heading, float(self.np_random.uniform(0.0, self.random_start_max_speed))
         x, y, heading = self.base_spawn
         return x, y, heading, 0.0

@@ -33,6 +33,7 @@ import subprocess
 import sys
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -48,31 +49,68 @@ def run(cmd, dry):
     print(f"   ({(time.perf_counter() - t0) / 60:.1f} min)", flush=True)
 
 
+def run_many(jobs, n_parallel, dry, log_dir):
+    """
+    Uruchamia listę zadań [(nazwa, polecenie)] po n_parallel naraz; wyjście każdego zadania trafia do
+    osobnego pliku logu (żeby komunikaty równoległych treningów się nie mieszały).
+    """
+    if not jobs:
+        return
+    os.makedirs(log_dir, exist_ok=True)
+    for name, cmd in jobs:
+        print(f"\n[{name}] $ " + " ".join(cmd), flush=True)
+    if dry:
+        return
+
+    def _one(job):
+        name, cmd = job
+        t0 = time.perf_counter()
+        with open(os.path.join(log_dir, name + ".log"), "w") as log:
+            rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode
+        print(f"[{name}] zakończone (kod {rc}) w {(time.perf_counter() - t0) / 60:.1f} min", flush=True)
+        return name, rc
+
+    with ThreadPoolExecutor(max_workers=max(1, n_parallel)) as ex:
+        results = list(ex.map(_one, jobs))
+    failed = [n for n, rc in results if rc != 0]
+    if failed:
+        raise RuntimeError(f"Zadania zakończone błędem: {failed} (logi w {log_dir})")
+
+
 def mu_args(args):
-    return ["--mu-scale-range", *[str(v) for v in args.train_mu_range]] if args.train_mu_range else []
+    out = ["--mu-scale-range", *[str(v) for v in args.train_mu_range]] if args.train_mu_range else []
+    if args.mu_curriculum is not None:
+        out += ["--mu-curriculum", str(args.mu_curriculum), "--curriculum-frac", str(args.curriculum_frac)]
+    return out
 
 
 def train_all(args, py):
+    jobs = []
     for seed in args.seeds:
         if "ppo" in args.algos:
             d = os.path.join(args.out, "models", f"ppo_s{seed}")
             if args.resume and os.path.exists(os.path.join(d, "final_model.zip")):
                 print(f"[pomijam] {d} - trening zakończony")
             else:
-                run([py, "-m", "simulation.train_ppo", "--steps", str(args.steps), "--seed", str(seed),
-                     "--n-envs", str(args.workers), "--render-every", "0", "--save-dir", d,
-                     "--action-mode", args.action_mode, "--ent-coef", str(args.ppo_ent_coef),
-                     "--scenario", *args.train] + mu_args(args), args.dry_run)
+                jobs.append((f"train_ppo_s{seed}", [
+                    py, "-m", "simulation.train_ppo", "--steps", str(args.steps), "--seed", str(seed),
+                    "--n-envs", str(args.workers), "--render-every", "0", "--save-dir", d,
+                    "--action-mode", args.action_mode, "--ent-coef", str(args.ppo_ent_coef),
+                    "--scenario", *args.train] + mu_args(args)))
         if "neat" in args.algos:
             d = os.path.join(args.out, "models", f"neat_s{seed}")
             if args.resume and os.path.exists(os.path.join(d, "run_info.json")):
                 print(f"[pomijam] {d} - trening zakończony")
             else:
-                run([py, "-m", "simulation.train_neat", "--gens", "100000", "--max-env-steps", str(args.steps),
-                     "--seed", str(seed), "--workers", str(args.workers), "--render-every", "0",
-                     "--randomize-spawn", "--episodes-per-genome", str(args.neat_episodes),
-                     "--save-dir", d, "--action-mode", args.action_mode, "--scenario", *args.train]
-                    + mu_args(args), args.dry_run)
+                jobs.append((f"train_neat_s{seed}", [
+                    py, "-m", "simulation.train_neat", "--gens", "100000", "--max-env-steps", str(args.steps),
+                    "--seed", str(seed), "--workers", str(args.workers), "--render-every", "0",
+                    "--randomize-spawn", "--episodes-per-genome", str(args.neat_episodes),
+                    "--save-dir", d, "--action-mode", args.action_mode, "--scenario", *args.train]
+                    + mu_args(args)))
+    # najdłuższe (PPO) najpierw - lepsze wypełnienie równoległych slotów
+    jobs.sort(key=lambda j: 0 if "ppo" in j[0] else 1)
+    run_many(jobs, args.jobs, args.dry_run, os.path.join(args.out, "logs"))
 
 
 def model_paths(args):
@@ -87,15 +125,51 @@ def model_paths(args):
 
 def evaluate_all(args, py):
     eval_csv = os.path.join(args.out, "eval.csv")
-    if os.path.exists(eval_csv) and not args.dry_run:
-        os.remove(eval_csv)
+    parts_dir = os.path.join(args.out, "eval_parts")
+    jobs, parts = [], []
     for algo, seed, path in model_paths(args):
         if not args.dry_run and not os.path.exists(path):
             print(f"[brak modelu] {path} - pomijam")
             continue
-        run([py, "-m", "simulation.evaluate", "--algo", algo, "--model", path, "--scenario", *args.eval,
-             "--mu-scale", *[str(m) for m in args.mu_scale], "--episodes", str(args.episodes),
-             "--randomize-spawn", "--max-steps", str(args.eval_max_steps), "--out", eval_csv], args.dry_run)
+        part = os.path.join(parts_dir, f"{algo}_s{seed}.csv")
+        parts.append(part)
+        if (args.resume and not args.dry_run and os.path.exists(part)
+                and os.path.getmtime(part) > os.path.getmtime(path)):
+            print(f"[pomijam] {part} - ewaluacja aktualna")
+            continue
+        if not args.dry_run and os.path.exists(part):
+            os.remove(part)
+        jobs.append((f"eval_{algo}_s{seed}", [
+            py, "-m", "simulation.evaluate", "--algo", algo, "--model", path, "--scenario", *args.eval,
+            "--mu-scale", *[str(m) for m in args.mu_scale], "--episodes", str(args.episodes),
+            "--randomize-spawn", "--max-steps", str(args.eval_max_steps), "--out", part]))
+    if args.baseline:
+        part = os.path.join(parts_dir, "baseline.csv")
+        if not args.dry_run and os.path.exists(part):
+            os.remove(part)
+        jobs.append(("eval_baseline", [py, "-m", "simulation.baseline_controller", "--scenario", *args.eval,
+                                       "--mu-scale", *[str(m) for m in args.mu_scale], "--max-laps", "100",
+                                       "--max-steps", str(args.eval_max_steps), "--out", part]))
+        parts.append(part)
+    run_many(jobs, args.jobs, args.dry_run, os.path.join(args.out, "logs"))
+    if args.dry_run:
+        return
+    # scalenie wyników w jeden eval.csv
+    header_done = False
+    with open(eval_csv, "w", newline="") as out:
+        for part in parts:
+            if not os.path.exists(part):
+                continue
+            with open(part, newline="") as f:
+                lines = f.read().splitlines()
+            if not lines:
+                continue
+            if not header_done:
+                out.write(lines[0] + "\n")
+                header_done = True
+            for line in lines[1:]:
+                out.write(line + "\n")
+    print(f"Wyniki ewaluacji: {eval_csv}")
 
 
 def plots_all(args, py):
@@ -177,7 +251,7 @@ def summarize(out_dir: str) -> str:
              "okrążeniach, *poślizg* = udział czasu jazdy za szczytem charakterystyki opony.", "",
              "| metoda | trasa | μ × | modele | ukończone | wyjazdy | najl. okr. [s] | postęp [okr.] | śr. km/h | poślizg |",
              "|---|---|---|---|---|---|---|---|---|---|"]
-    order = {"ppo": 0, "neat": 1, "human": 2}
+    order = {"ppo": 0, "neat": 1, "baseline": 2, "human": 3}
     for (algo, sc, mu) in sorted(groups, key=lambda k: (k[1], -k[2], order.get(k[0], 9))):
         g = groups[(algo, sc, mu)]
         lines.append(
@@ -196,19 +270,26 @@ def main():
     p.add_argument("--out", default="experiments/v2", help="Katalog na modele i wyniki serii")
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     p.add_argument("--algos", nargs="+", default=["ppo", "neat"], choices=["ppo", "neat"])
-    p.add_argument("--steps", type=int, default=2_000_000, help="Budżet kroków środowiska na jeden trening")
+    p.add_argument("--steps", type=int, default=1_500_000, help="Budżet kroków środowiska na jeden trening")
     p.add_argument("--train", nargs="+", default=["track_02"], help="Trasy treningowe")
     p.add_argument("--eval", nargs="+", default=DEFAULT_EVAL, help="Trasy ewaluacyjne")
     p.add_argument("--mu-scale", nargs="+", type=float, default=[1.0, 0.75, 0.5])
     p.add_argument("--episodes", type=int, default=5, help="Przejazdy ewaluacyjne na trasę i mnożnik μ")
     p.add_argument("--eval-max-steps", type=int, default=4000, help="Limit kroków przejazdu (4000 = 160 s)")
-    p.add_argument("--workers", type=int, default=max(1, min(8, (os.cpu_count() or 2) - 1)),
+    p.add_argument("--workers", type=int, default=1,
                    help="Rdzenie dla jednego treningu (PPO: środowiska równoległe, NEAT: procesy)")
+    p.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1),
+                   help="Ile treningów/ewaluacji uruchamiać równolegle (łącznie rdzenie = jobs x workers)")
+    p.add_argument("--baseline", action="store_true",
+                   help="Dodaj do ewaluacji regulator referencyjny pure pursuit (algo=baseline)")
     p.add_argument("--action-mode", default="separate", choices=["separate", "combined"])
     p.add_argument("--ppo-ent-coef", type=float, default=0.01)
     p.add_argument("--neat-episodes", type=int, default=1, help="Przejazdy na genom na trasę (NEAT)")
     p.add_argument("--train-mu-range", nargs=2, type=float, default=None, metavar=("MIN", "MAX"),
                    help="Trening z losowym mnożnikiem przyczepności w każdym epizodzie (obie metody)")
+    p.add_argument("--mu-curriculum", type=float, default=None, metavar="START",
+                   help="Curriculum przyczepności dla obu metod (start przy mnożniku START, np. 2.0)")
+    p.add_argument("--curriculum-frac", type=float, default=0.5)
     p.add_argument("--resume", action="store_true", help="Pomiń treningi, które już się zakończyły")
     p.add_argument("--skip-train", action="store_true", help="Tylko ewaluacja, wykresy i podsumowanie")
     p.add_argument("--summarize-only", action="store_true", help="Tylko tabela z istniejącego eval.csv")
