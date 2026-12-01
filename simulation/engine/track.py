@@ -58,8 +58,13 @@ class Track:
             self.surface_map[mask] = surface_id
 
         if heightmap_img_path:
-            # Wczytujemy obraz w skali szarości ('L') i skalujemy 0-255 do 0-1
-            raw_height = np.array(Image.open(heightmap_img_path).convert('L'), dtype=np.float32) / 255.0
+            # Mapa wysokości w skali szarości: 16-bitowa (dokładniejsze nachylenia) albo 8-bitowa ('L'),
+            # skalowana do 0-1
+            img = Image.open(heightmap_img_path)
+            if img.mode in ("I;16", "I;16B", "I"):
+                raw_height = np.array(img, dtype=np.float32) / 65535.0
+            else:
+                raw_height = np.array(img.convert('L'), dtype=np.float32) / 255.0
             self.height_map = raw_height * max_height
 
             # np.gradient oblicza pochodne dla każdego piksela.

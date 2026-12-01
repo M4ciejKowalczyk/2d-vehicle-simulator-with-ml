@@ -39,6 +39,14 @@ SCENARIOS = {
     # Pierścień ze wzniesieniami
     "test_track_g": Scenario(image="test_track_g.png", spawn=(15.0, 50.0, 1.57),
                              heightmap="test_heightmap_g.png", max_height=50.0),
+    # Trasa referencyjna na pofałdowanym terenie (mapa wysokości 16-bit, fale 45-110 m); liczba w nazwie to
+    # 95. percentyl nachylenia na torze w %, maksymalne nachylenie jest ok. 1,15 razy większe
+    "track_02_teren_5": Scenario(image="track_02.png", spawn=(40.0, 60.0, 1.57),
+                                 heightmap="track_02_hills.png", max_height=1.86),
+    "track_02_teren_10": Scenario(image="track_02.png", spawn=(40.0, 60.0, 1.57),
+                                  heightmap="track_02_hills.png", max_height=3.71),
+    "track_02_teren_15": Scenario(image="track_02.png", spawn=(40.0, 60.0, 1.57),
+                                  heightmap="track_02_hills.png", max_height=5.57),
     # Szeroka pętla z dużymi strefami lodu
     "test_track_ice": Scenario(image="test_track_ice.png", spawn=(9.0, 50.0, 1.57)),
 }
