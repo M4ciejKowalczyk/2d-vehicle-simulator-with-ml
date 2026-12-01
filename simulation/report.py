@@ -184,7 +184,7 @@ def failure_plot(rows, labels, reference, out_dir, plt):
     fails = defaultdict(list)
     lap = None
     for r in rows:
-        if r["scenario"] != reference or r["algo"] not in ("ppo", "neat"):
+        if r["scenario"] != reference or r["algo"] not in ("ppo", "neat", "human"):
             continue
         lap = f(r["lap_length_m"]) or lap
         if f(r["offtrack"]) > 0 or f(r["stuck"]) > 0 or f(r["wrong_way"]) > 0:
@@ -194,8 +194,10 @@ def failure_plot(rows, labels, reference, out_dir, plt):
     colors = {("ppo", labels[0]): "#2a6fdb", ("neat", labels[0]): "#e07b00"}
     if len(labels) > 1:
         colors.update({("ppo", labels[1]): "#8fb5ef", ("neat", labels[1]): "#f3b866"})
+    colors[("human", labels[0])] = "#111111"
     keys = [k for k in colors if k in fails]
-    names = {k: f"{NAMES[k[0]]} (seria {k[1]}), {len(fails[k])}" for k in keys}
+    names = {k: (f"{NAMES[k[0]]}, {len(fails[k])}" if k[0] == "human" else
+                 f"{NAMES[k[0]]} (seria {k[1]}), {len(fails[k])}") for k in keys}
 
     track_img = centre = None
     try:
@@ -223,7 +225,10 @@ def failure_plot(rows, labels, reference, out_dir, plt):
             sv = np.asarray(fails[k])
             x = np.interp(sv, s_axis, centre[:, 0]) + rng.normal(0, 0.8, len(sv))
             y = np.interp(sv, s_axis, centre[:, 1]) + rng.normal(0, 0.8, len(sv))
-            ax.scatter(x, y, s=10, color=colors[k], edgecolor="k", linewidth=0.2, zorder=3)
+            if k[0] == "human":
+                ax.scatter(x, y, s=60, marker="X", color="#111111", edgecolor="white", linewidth=0.8, zorder=4)
+            else:
+                ax.scatter(x, y, s=10, color=colors[k], edgecolor="k", linewidth=0.2, zorder=3)
         for sv, txt in ((0.0, "start"), (100.0, "100 m"), (200.0, "200 m"), (300.0, "300 m")):
             x, y = np.interp(sv, s_axis, centre[:, 0]), np.interp(sv, s_axis, centre[:, 1])
             import matplotlib.patheffects as pe
