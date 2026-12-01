@@ -32,6 +32,7 @@ import argparse
 import csv
 import math
 import os
+import sys
 import time
 from typing import List
 
@@ -106,6 +107,21 @@ def load_agent(algo: str, model_path: str | None, neat_config: str):
 # ---------------------------------------------------------------------------
 # Ewaluacja
 # ---------------------------------------------------------------------------
+def _bring_window_to_front(caption: str) -> None:
+    """Ustawia tytuł okna Pygame i (w Windows) wysuwa je na wierzch, żeby przechwytywało klawiaturę."""
+    try:
+        import pygame
+        pygame.display.set_caption(caption)
+        if sys.platform == "win32":
+            import ctypes
+            hwnd = pygame.display.get_wm_info().get("window")
+            if hwnd:
+                ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                ctypes.windll.user32.SetForegroundWindow(hwnd)
+    except Exception:  # noqa: BLE001 - kosmetyka, nie może przerwać przejazdu
+        pass
+
+
 def run_episode(agent, env, seed: int | None, max_laps: int | None = None, wait_for_input: bool = False):
     """
     Jeden epizod. max_laps - zakończ po tylu okrążeniach (oszczędza czas, przydatne dla człowieka).
@@ -113,8 +129,14 @@ def run_episode(agent, env, seed: int | None, max_laps: int | None = None, wait_
     """
     obs, info = env.reset(seed=seed)
     if wait_for_input:
+        # okno trzeba utworzyć przed pierwszym odczytem klawiatury (pygame.key wymaga zainicjowanego wideo)
+        env.render()
+        _bring_window_to_front("Jazda człowieka - naciśnij strzałkę w górę (lub W), aby ruszyć")
         while float(agent.act(obs)[1]) <= 0.0:
             env.render()
+            if env.viewer is None:  # okno zamknięte krzyżykiem
+                raise SystemExit("Okno zamknięte - przerwano przejazd.")
+        _bring_window_to_front("Jazda człowieka - strzałki lub W/A/S/D")
     done = False
     total_reward = 0.0
     slip = []
@@ -229,6 +251,10 @@ def main():
                          episode=ep, seed=seed, randomize_spawn=int(args.randomize_spawn),
                          lap_length_m=round(env.progress.lap_length, 1))
                 rows.append(r)
+                if args.algo == "human":
+                    msg = (f"okrążenia {r['laps']}, najlepsze okrążenie {r['best_lap_s']:.2f} s" if r["laps"]
+                           else "bez ukończonego okrążenia")
+                    print(f"Przejazd {ep + 1}/{args.episodes}: {msg}", flush=True)
             env.close()
             s = summarize(rows)
             print(f"{scenario:<15}{mu_scale:>6.2f}{fmt(s['completed'], pct=True):>11}{fmt(s['laps']):>14}"
