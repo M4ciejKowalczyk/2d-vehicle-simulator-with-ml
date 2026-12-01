@@ -296,6 +296,8 @@ def main():
             summary[f"ref_{algo}_{s}"] = {"completed": c, "best_lap": bl, "speed": sp, "sliding": sl}
     lines += ["\\bottomrule", "\\end{tabular}"]
     open(os.path.join(args.out, "tab_referencyjna.tex"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    # przejazdy człowieka są tylko na trasie referencyjnej przy mu x1 - pozostałe tablice i wykresy bez nich
+    algos = [a for a in algos if a != "human"]
 
     # --- Tabela 2: trakcja (odsetek ukończonych) ---
     cols = [(a, s) for a in algos for s in (labels if a in ("ppo", "neat") else labels[:1])]
