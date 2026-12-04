@@ -8,11 +8,58 @@ Film z przejazdami agentów: https://youtu.be/7YHksOuSknw
 
 ## Instalacja
 
-```bash
+Wymagany Python 3.10 lub nowszy (sprawdzone na Windows 11 z Pythonem 3.10 i na Linuksie z Pythonem 3.13).
+Wszystkie polecenia uruchamiamy z katalogu głównego repozytorium.
+
+Windows (cmd):
+
+```bat
+python -m venv .venv
+.venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Wszystkie polecenia uruchamiamy z katalogu głównego repozytorium.
+Linux / macOS:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Przy kolejnym uruchomieniu wystarczy aktywować środowisko (`.venv\Scripts\activate` lub `source .venv/bin/activate`).
+
+## Krótki przewodnik: jak obejrzeć agentów i samemu pojeździć
+
+**1. Jazda wytrenowanego agenta.** W `models/finalne/` są cztery modele pokazane na filmie. Okno z podglądem
+zamyka się po przejechaniu dwóch okrążeń, a w konsoli pojawia się tabela z wynikiem (czas okrążenia, prędkość, poślizg).
+
+| Model | Co pokazuje | Polecenie |
+|---|---|---|
+| `ppo_seriaA.zip` | PPO trenowane przy nominalnej przyczepności, trasa treningowa | `python -m simulation.evaluate --algo ppo --model models/finalne/ppo_seriaA.zip --render --episodes 1 --max-laps 2` |
+| `neat_seriaA.pkl` | NEAT z tej samej serii (sieć z 3 połączeniami) | `python -m simulation.evaluate --algo neat --model models/finalne/neat_seriaA.pkl --render --episodes 1 --max-laps 2` |
+| `ppo_seriaB.zip` | PPO trenowane z losową przyczepnością, trasa ze strefami mokrego asfaltu, żwiru i lodu | `python -m simulation.evaluate --algo ppo --model models/finalne/ppo_seriaB.zip --scenario track_02_zones --render --episodes 1 --max-laps 2` |
+| `neat_seriaB.pkl` | NEAT trenowany z losową przyczepnością, przyczepność zmniejszona o połowę | `python -m simulation.evaluate --algo neat --model models/finalne/neat_seriaB.pkl --mu-scale 0.5 --render --episodes 1 --max-laps 2` |
+
+**2. Co widać na ekranie.**
+- Czerwony prostokąt to samochód, a linie wychodzące z niego to promienie czujników (raycasting) - na nich opiera się obserwacja agenta.
+- Kolory nawierzchni: szary - asfalt (μ = 1,0), granatowoszary - mokry asfalt (0,6), beżowy - żwir (0,55), zielony - trawa (0,45), jasnoniebieski - lód (0,1).
+- Panel w lewym górnym rogu: prędkość (`Speed`), prędkość wzdłużna i poprzeczna (`V_x`, `V_y`), kąt skrętu kół (`Steer`), postęp wzdłuż trasy (`Progress`), liczba okrążeń (`Laps`), kąty poślizgu opon przednich i tylnych (`Slip F`, `Slip R`), wykorzystanie przyczepności (`Grip used`, 1,0 oznacza granicę koła tarcia) oraz współczynnik tarcia pod samochodem (`Surface mu`).
+- Paski na dole (`STEER`, `GAS`, `BRAKE`) to bieżąca akcja agenta.
+
+**3. Własna jazda.** `python -m simulation.evaluate --algo human --render --episodes 1 --max-laps 2`
+(na Windows także `jazda_czlowieka.bat`). Kliknij w okno z trasą, żeby przyjmowało klawisze.
+Sterowanie: strzałka w górę lub W - gaz, strzałka w dół lub S - hamulec, strzałki w lewo/prawo lub A/D - skręt; działa też pad.
+
+**4. Regulator referencyjny** (pure pursuit, zna linię środkową i mapę tarcia):
+`python -m simulation.baseline_controller --scenario track_02 --render`.
+
+**5. Inne warunki.** Każde z powyższych poleceń przyjmuje `--scenario` (np. `track_01`, `track_02_zones`,
+`track_02_teren_15` - trasa z nierównościami terenu) oraz `--mu-scale` (np. `0.75` - przyczepność zmniejszona o 25%).
+Pełna lista: `python -m simulation.evaluate --help`.
+
+**6. Odtworzenie badań z rozdziału 7.** Opis w sekcji „Seria eksperymentów” poniżej; na Windows wystarczy
+uruchomić `uruchom_badania.bat` (trening obu serii trwa około godziny).
 
 ## Szybki start
 
@@ -216,7 +263,7 @@ Szczegóły i testy statystyczne: rozdział 7 pracy, tablice w `results/raport_v
 `models/best_neat_genome.pkl`, `models/neat_track_02_robust/` i `models/ppo_track_02/` oraz wyniki
 w `results/` z 03.11.2026 pochodzą z poprzedniego modelu (liniowa opona, μ asfaltu = 15, akcja `[gaz, skręt]`).
 Nie działają z obecnym `CarEnv` (inna przestrzeń akcji) - zostały dla historii. Do pracy trzeba wytrenować
-modele od nowa (np. `run_experiments`).
+modele od nowa (np. `run_experiments`). Modele zgodne z obecną fizyką, pokazane na filmie, są w `models/finalne/`.
 
 ## Struktura
 
