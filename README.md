@@ -4,6 +4,8 @@ Autorskie środowisko 2D (dynamiczny model rowerowy z nieliniowym modelem opon P
 przyczepności, mapy wysokości, percepcja przez raycasting, interfejs Gymnasium) oraz trening sterowników
 neuronowych metodami **PPO** i **NEAT**.
 
+Film z przejazdami agentów: https://youtu.be/7YHksOuSknw
+
 ## Instalacja
 
 ```bash
