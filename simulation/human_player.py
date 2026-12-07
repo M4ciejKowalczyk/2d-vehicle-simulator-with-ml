@@ -1,86 +1,59 @@
-import pygame
-import math
-from engine.car_physics import Car, DynamicCar
-from engine.sensors import Sensor
-from engine.track import Track
-from render.pygame_viewer import PygameViewer
-from inputs.human_inputs import HumanInput
-from simulation.engine.sensors import Sensor
+"""
+Tryb manualny: jazda człowieka (klawiatura lub kontroler) w tym samym środowisku i na tych samych zasadach
+co agenci (wyjazd dwoma kołami na trawę kończy przejazd). Służy do testowania fizyki oraz do pomiaru
+punktu odniesienia (human baseline).
+
+    python -m simulation.human_player                                   # swobodna jazda po track_02
+    python -m simulation.human_player --scenario track_02_zones         # trasa ze strefami nawierzchni
+    python -m simulation.human_player --laps 3 --out results/human.csv  # pomiar: 3 okrążenia, zapis do CSV
+
+Sterowanie: W/strzałka w górę - gaz, S/strzałka w dół - hamulec, A/D lub strzałki - skręt.
+Przejazd startuje po pierwszym wciśnięciu gazu. Zamknięcie okna lub Ctrl+C kończy program.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+
+from simulation.evaluate import HumanAgent, append_rows, run_episode
+from simulation.scenarios import SCENARIOS, make_env, make_track
 
 
 def main():
-    track = Track(
-        image_path="./assets/track_02.png",
-        ppm = 10
-    )
-    # track = Track(
-    #     image_path="./assets/test_track_g.png",
-    #     heightmap_img_path="./assets/test_heightmap_g.png",
-    #     ppm=10,
-    #     max_height=50.0
-    # )
-    car = DynamicCar(x=40.0, y=60.0)
-    sensor = Sensor()
-    viewer = PygameViewer(pixels_per_meter=10)
+    p = argparse.ArgumentParser(description="Jazda manualna / pomiar czasu okrążeń człowieka")
+    p.add_argument("--scenario", default="track_02", choices=sorted(SCENARIOS))
+    p.add_argument("--mu-scale", type=float, default=1.0, help="Mnożnik przyczepności wszystkich nawierzchni")
+    p.add_argument("--laps", type=int, default=None, help="Zakończ przejazd po tylu okrążeniach")
+    p.add_argument("--attempts", type=int, default=0, help="Liczba przejazdów (0 = bez limitu)")
+    p.add_argument("--out", default=None, help="CSV z wynikami (format jak simulation.evaluate)")
+    p.add_argument("--name", default="human", help="Etykieta kierowcy w kolumnie 'model' pliku CSV")
+    args = p.parse_args()
 
-    track_surface = viewer.generate_track_surface(track)
+    os.environ.setdefault("SDL_NO_SIGNAL_HANDLERS", "1")
+    track = make_track(args.scenario, mu_scale=args.mu_scale)
+    env = make_env(args.scenario, track=track, render_mode="human", max_episode_steps=10 ** 9)
+    agent = HumanAgent()
+    print(f"Trasa {args.scenario} (okrążenie {env.progress.lap_length:.1f} m). Wciśnij gaz, aby ruszyć.")
 
-    input_handler = HumanInput(deadzone=0.1)
+    attempt = 0
+    try:
+        while args.attempts == 0 or attempt < args.attempts:
+            r = run_episode(agent, env, seed=attempt, max_laps=args.laps, wait_for_input=True)
+            r.update(algo="human", model=args.name, scenario=args.scenario, mu_scale=args.mu_scale,
+                     episode=attempt, seed=attempt, randomize_spawn=0,
+                     lap_length_m=round(env.progress.lap_length, 1))
+            laps_txt = ", ".join(f"{t:.2f}" for t in env.lap_times) or "-"
+            end = "wyjazd z toru" if r["offtrack"] else ("utknięcie" if r["stuck"] else "koniec")
+            print(f"Przejazd {attempt + 1}: okrążenia {r['laps']} | czasy [s]: {laps_txt} | "
+                  f"postęp {r['progress_m']:.1f} m | w poślizgu {100 * r['sliding_frac']:.0f}% czasu | {end}")
+            if args.out:
+                append_rows(args.out, [r])
+            attempt += 1
+    except KeyboardInterrupt:
+        pass
+    finally:
+        env.close()
 
-    running = True
-    show_sensors = True
-    dt = 0.01 # 100 FPS
-
-    while running:
-
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                running = False
-            elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_l:
-                    show_sensors = not show_sensors
-
-        throttle, steering = input_handler.get_inputs()
-
-        car.step(throttle, steering, track, dt=dt)
-
-        # Detekcja wyjazdu poza tor (minimum 2 koła na trawie)
-        corners = car.get_corners()
-        offtrack = track.is_offtrack(corners, offtrack_surface_ids=(1,), min_wheels_off=2)
-
-        sensor_reading = sensor.scan(car.x, car.y, car.heading, track)
-        obs_vector = sensor_reading.to_observation_vector()
-
-        # Zbieranie danych o stanie ruchu
-        speed_kph = math.sqrt(car.v_x ** 2 + car.v_y ** 2) * 3.6
-
-        telemetry_data = {
-            "Speed (km/h)": f"{speed_kph:>6.1f}",
-            "V_x (m/s)": f"{car.v_x:>6.2f}",
-            "V_y (m/s)": f"{car.v_y:>6.2f}",
-            "Yaw Rate": f"{car.yaw_rate:>6.2f}",
-            "Steer (deg)": f"{math.degrees(car.current_steering):>6.1f}",
-            "Slip F (deg)": f"{math.degrees(car.alpha_f):>6.1f}",
-            "Slip R (deg)": f"{math.degrees(car.alpha_r):>6.1f}",
-            "Front Lidar": f"{sensor_reading.lidar_distances[5]:>6.2f}",
-            "Obs Dim": f"{len(obs_vector):>6d}"
-        }
-
-        viewer.render(car.x, car.y, car.heading,
-                      car.length, car.width,
-                      track_surface, car.current_steering,
-                      offtrack=offtrack,
-                      telemetry=telemetry_data)
-
-        viewer.draw_input_telemetry(throttle, steering)
-
-        if show_sensors:
-            viewer.draw_sensors(car.x, car.y, sensor_reading)
-
-        pygame.display.flip()
-        viewer.clock.tick(int(1/dt))
-
-    viewer.close()
 
 if __name__ == "__main__":
     main()

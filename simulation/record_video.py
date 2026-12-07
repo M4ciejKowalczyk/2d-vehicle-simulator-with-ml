@@ -31,7 +31,7 @@ def main():
 
     agent = load_agent(args.algo, args.model, args.neat_config)
     env = make_env(args.scenario, mu_scale=args.mu_scale, render_mode="human",
-                   max_episode_steps=10 ** 9)
+                   max_episode_steps=10 ** 9, action_mode=agent.action_mode)
     obs, _ = env.reset(seed=0)
 
 
@@ -46,7 +46,7 @@ def main():
     ffmpeg = subprocess.Popen(
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}",
          "-r", str(fps), "-i", "-", "-vf", "scale=960:-2", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-         "-crf", "23", args.out],
+         "-crf", "23", "-preset", "veryfast", args.out],
         stdin=subprocess.PIPE,
     )
     n_frames = int(args.seconds * fps)
