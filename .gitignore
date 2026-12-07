@@ -1,2 +1,5 @@
 .idea/
 __pycache__/
+# logi TensorBoard i pliki tymczasowe treningu
+models/**/tb/
+results/*.mp4

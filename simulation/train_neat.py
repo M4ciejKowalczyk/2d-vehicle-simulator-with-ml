@@ -1,4 +1,6 @@
 import os
+import csv
+import time
 import pickle
 import argparse
 import numpy as np
@@ -14,21 +16,37 @@ class NeatTrainer:
         spawn_point=(15.0, 30.0, 1.57),
         max_steps=1500,
         render_every_n_gen=5,
-        save_dir="./models"
+        save_dir="./models",
+        fitness_mode="distance",
+        episodes_per_genome=1,
+        randomize_spawn=False,
     ):
         self.track = track
         self.spawn_point = spawn_point
         self.max_steps = max_steps
         self.render_every_n_gen = render_every_n_gen
         self.save_dir = save_dir
+        self.fitness_mode = fitness_mode
+        self.episodes_per_genome = episodes_per_genome
         os.makedirs(self.save_dir, exist_ok=True)
+
+        # Log przebiegu treningu (do krzywych uczenia i porównania budżetu z PPO)
+        self.log_path = os.path.join(self.save_dir, "neat_log.csv")
+        with open(self.log_path, "w", newline="") as f:
+            csv.writer(f, lineterminator="\n").writerow([
+                "generation", "best_fitness", "mean_fitness", "env_steps", "cum_env_steps",
+                "gen_time_s", "cum_time_s", "best_progress_m", "best_laps"
+            ])
+        self.cum_env_steps = 0
+        self.train_start_time = time.perf_counter()
+        self.last_info = {}
 
         self.eval_env = CarEnv(
             track=self.track,
             spawn_point=self.spawn_point,
             max_episode_steps=self.max_steps,
             render_mode=None,
-            randomize_spawn=False
+            randomize_spawn=randomize_spawn
         )
 
         # Osobne środowisko z Pygame do podglądu lidera generacji
@@ -37,11 +55,12 @@ class NeatTrainer:
         self.generation = 0
         self.all_time_best_fitness = -float("inf")
 
-    def evaluate_single_genome(self, net, env: CarEnv) -> float:
-        obs, info = env.reset()
+    def evaluate_single_genome(self, net, env: CarEnv, seed=None) -> float:
+        obs, info = env.reset(seed=seed)
         done = False
         total_steer_jerk = 0.0
         prev_steer = 0.0
+        total_reward = 0.0
 
         while not done:
             # Przepuszczenie 28-elementowego wektora obserwacji przez sieć NEAT
@@ -50,9 +69,16 @@ class NeatTrainer:
 
             obs, reward, terminated, truncated, info = env.step(action)
             done = terminated or truncated
+            total_reward += reward
 
             total_steer_jerk += abs(float(action[1]) - prev_steer)
             prev_steer = float(action[1])
+
+        self.last_info = info
+
+        if self.fitness_mode == "reward":
+            # Ten sam sygnał, który optymalizuje PPO (suma nagród z CarEnv) - uczciwe porównanie
+            return max(0.0, float(total_reward))
 
          # --- FUNKCJA FITNESS DLA NEAT ---
         # TODO dopracować
@@ -72,14 +98,40 @@ class NeatTrainer:
         self.generation += 1
         best_gen_genome = None
         best_gen_fitness = -float("inf")
+        best_gen_info = {}
+        gen_start = time.perf_counter()
+        gen_steps = 0
+        fitnesses = []
 
         for genome_id, genome in genomes:
             net = neat.nn.FeedForwardNetwork.create(genome, config)
-            genome.fitness = self.evaluate_single_genome(net, self.eval_env)
+            # Kilka przejazdów na genom (przy randomize_spawn - różne starty, te same ziarna dla całej generacji)
+            ep_fitness, ep_infos = [], []
+            for k in range(self.episodes_per_genome):
+                seed = self.generation * 1000 + k if self.episodes_per_genome > 1 else None
+                ep_fitness.append(self.evaluate_single_genome(net, self.eval_env, seed=seed))
+                ep_infos.append(self.last_info)
+                gen_steps += self.last_info.get("steps", 0)
+            genome.fitness = float(np.mean(ep_fitness))
+            self.last_info = {
+                "progress": float(np.mean([i.get("progress", np.nan) for i in ep_infos])),
+                "laps": min(i.get("laps", 0) for i in ep_infos),
+            }
+            fitnesses.append(genome.fitness)
 
             if genome.fitness > best_gen_fitness:
                 best_gen_fitness = genome.fitness
                 best_gen_genome = genome
+                best_gen_info = self.last_info
+
+        self.cum_env_steps += gen_steps
+        with open(self.log_path, "a", newline="") as f:
+            csv.writer(f, lineterminator="\n").writerow([
+                self.generation, f"{best_gen_fitness:.3f}", f"{np.mean(fitnesses):.3f}",
+                gen_steps, self.cum_env_steps,
+                f"{time.perf_counter() - gen_start:.2f}", f"{time.perf_counter() - self.train_start_time:.2f}",
+                f"{best_gen_info.get('progress', float('nan')):.1f}", best_gen_info.get("laps", 0)
+            ])
 
         if best_gen_fitness > self.all_time_best_fitness:
             self.all_time_best_fitness = best_gen_fitness
@@ -110,7 +162,8 @@ class NeatTrainer:
         if self.render_env is not None:
             self.render_env.close()
 
-def run_training(config_path: str, generations: int, render_every: int) -> None:
+def run_training(config_path: str, generations: int, render_every: int, fitness_mode: str = "distance",
+                 save_dir: str = "./models", episodes_per_genome: int = 1, randomize_spawn: bool = False) -> None:
     track = Track(
         image_path="simulation/assets/track_02.png",
         #heightmap_img_path="./assets/test_heightmap_g.png",
@@ -137,7 +190,11 @@ def run_training(config_path: str, generations: int, render_every: int) -> None:
         track=track,
         spawn_point=(40.0, 60.0, 1.57),
         max_steps=1500,
-        render_every_n_gen=render_every
+        render_every_n_gen=render_every,
+        fitness_mode=fitness_mode,
+        save_dir=save_dir,
+        episodes_per_genome=episodes_per_genome,
+        randomize_spawn=randomize_spawn,
     )
 
     try:
@@ -176,7 +233,9 @@ def replay_best(config_path: str, genome_path: str) -> None:
                 action = np.array(net.activate(obs), dtype=np.float32)
                 obs, _, terminated, truncated, info = env.step(action)
                 done = terminated or truncated
-            print(f"Koniec przejazdu -> Dystans: {info['distance']:.1f} m | Kroki: {info['steps']}")
+            print(f"Koniec przejazdu -> Dystans: {info['distance']:.1f} m | Postęp: {info['progress']:.1f} m | "
+                  f"Okrążenia: {info['laps']} | Czasy okrążeń: {[round(t, 2) for t in info['lap_times']]} | "
+                  f"Kroki: {info['steps']}")
     except KeyboardInterrupt:
         pass
     finally:
@@ -189,6 +248,14 @@ if __name__ == "__main__":
     parser.add_argument("--gens", type=int, default=50, help="Liczba generacji do wytrenowania")
     parser.add_argument("--render-every", type=int, default=5,
                         help="Co ile generacji pokazywać przejazd lidera (0 = wyłącz)")
+    parser.add_argument("--fitness", type=str, default="distance", choices=["distance", "reward"],
+                        help="distance = pierwotna funkcja fitness, reward = suma nagród z CarEnv (jak w PPO)")
+    parser.add_argument("--episodes-per-genome", type=int, default=1,
+                        help="Liczba przejazdów na genom (fitness = średnia)")
+    parser.add_argument("--randomize-spawn", action="store_true",
+                        help="Losowy szum pozycji startowej podczas treningu (jak w PPO)")
+    parser.add_argument("--save-dir", type=str, default="./models",
+                        help="Katalog na best_neat_genome.pkl i neat_log.csv")
     parser.add_argument("--play", action="store_true", help="Odtwórz zapisany najlepszy genom zamiast trenować")
     parser.add_argument("--model", type=str, default="./models/best_neat_genome.pkl",
                         help="Ścieżka do zapisanego genomu")
@@ -197,4 +264,5 @@ if __name__ == "__main__":
     if args.play:
         replay_best(args.config, args.model)
     else:
-        run_training(args.config, args.gens, args.render_every)
+        run_training(args.config, args.gens, args.render_every, args.fitness, args.save_dir,
+                     args.episodes_per_genome, args.randomize_spawn)
