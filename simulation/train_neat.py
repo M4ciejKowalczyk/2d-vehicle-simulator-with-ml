@@ -7,6 +7,7 @@ Przykłady (z katalogu głównego repozytorium):
     python -m simulation.train_neat --max-env-steps 2000000 --seed 1        # budżet kroków jak w PPO
     python -m simulation.train_neat --scenario track_02 gen_01 gen_02       # trening na kilku trasach
     python -m simulation.train_neat --scenario train --include-reverse      # trasy treningowe w obu kierunkach
+    python -m simulation.train_neat --max-time 18 --gens 100000            # limit czasu treningu: 18 min
     python -m simulation.train_neat --play --model models/neat_track_02/best_neat_genome.pkl
 
 Wynik treningu (katalog --save-dir, domyślnie models/neat_<scenariusze>):
@@ -20,6 +21,10 @@ Fitness:
     reward   (domyślnie) - suma nagród z CarEnv, czyli ten sam sygnał, który optymalizuje PPO,
     distance (pierwotny) - droga wzdłuż osi auta + premia za prędkość - kara za szarpanie kierownicą
                            (podatny na "jazdę w kółko", zostawiony do porównań).
+Limit czasu (--max-time, minuty) liczony jest od początku ewolucji (bez uruchamiania procesów roboczych).
+Sprawdzany jest przed każdą generacją: nowa generacja nie startuje, jeśli przy czasie poprzedniej
+przekroczyłaby limit o więcej niż połowę tego czasu (koniec możliwie blisko limitu, a nie zawsze przed nim).
+
 Przy kilku trasach (wariantach trasa/kierunek) i/lub kilku przejazdach na genom fitness jest średnią;
 każdy genom jest oceniany na wszystkich wariantach.
 """
@@ -160,7 +165,8 @@ class NeatTrainer:
     def __init__(self, config_path, scenarios, max_steps=1500, render_every_n_gen=5, save_dir="./models",
                  fitness_mode="reward", episodes_per_genome=1, randomize_spawn=False, workers=1,
                  save_history=True, action_mode="separate", random_start=False, mu_scale_range=None,
-                 mu_curriculum=None, curriculum_frac=0.5, budget_steps=None, max_generations=None):
+                 mu_curriculum=None, curriculum_frac=0.5, budget_steps=None, max_generations=None,
+                 budget_time_s=None):
         self.config_path = config_path
         self.action_mode = action_mode
         self.config = load_config(config_path, action_mode)
@@ -193,6 +199,8 @@ class NeatTrainer:
         self.mu_curriculum = mu_curriculum
         self.curriculum_frac = curriculum_frac
         self.budget_steps = budget_steps
+        self.budget_time_s = budget_time_s
+        self.last_gen_time = 0.0
         self.max_generations = max_generations
         self.render_env = None
         self.generation = 0
@@ -205,8 +213,10 @@ class NeatTrainer:
         gen_start = time.perf_counter()
         mu_range = None
         if self.mu_curriculum is not None:
-            # postęp treningu: kroki / budżet (albo generacje / limit generacji)
-            if self.budget_steps:
+            # postęp treningu: czas / limit czasu, kroki / budżet albo generacje / limit generacji
+            if self.budget_time_s:
+                progress = (time.perf_counter() - self.train_start_time) / self.budget_time_s
+            elif self.budget_steps:
                 progress = self.cum_env_steps / self.budget_steps
             else:
                 progress = (self.generation - 1) / max(1, self.max_generations or 1)
@@ -303,6 +313,7 @@ def run_training(args) -> None:
         curriculum_frac=args.curriculum_frac,
         budget_steps=args.max_env_steps,
         max_generations=args.gens,
+        budget_time_s=60.0 * args.max_time if args.max_time else None,
     )
     population = neat.Population(trainer.config, seed=args.seed)
     trainer.population = population
@@ -312,14 +323,23 @@ def run_training(args) -> None:
     print(f"Trening NEAT | warianty ({len(variants)}): {', '.join(variant_label(*v) for v in variants)} | akcja: {args.action_mode} | "
           f"populacja: {trainer.config.pop_size} | "
           f"procesy: {trainer.workers} | generacje: {args.gens}"
-          + (f" | budżet kroków: {args.max_env_steps:,d}" if args.max_env_steps else ""))
+          + (f" | budżet kroków: {args.max_env_steps:,d}" if args.max_env_steps else "")
+          + (f" | limit czasu: {args.max_time} min" if args.max_time else ""))
     start = time.perf_counter()
+    trainer.train_start_time = start  # czas w neat_log.csv i curriculum liczone od początku ewolucji
     try:
-        # Generacja po generacji, żeby można było zatrzymać trening po wyczerpaniu budżetu kroków
+        # Generacja po generacji, żeby można było zatrzymać trening po wyczerpaniu budżetu kroków lub czasu
         for _ in range(args.gens):
             if args.max_env_steps and trainer.cum_env_steps >= args.max_env_steps:
                 break
+            if args.max_time:
+                elapsed = time.perf_counter() - start
+                if elapsed + 0.5 * trainer.last_gen_time >= 60.0 * args.max_time:
+                    print(f"[LIMIT CZASU] {args.max_time} min - koniec treningu po {trainer.generation} generacjach")
+                    break
+            gen_t0 = time.perf_counter()
             population.run(trainer.eval_genomes, 1)
+            trainer.last_gen_time = time.perf_counter() - gen_t0
     except KeyboardInterrupt:
         print("\nPrzerwano trening (Ctrl+C).")
     finally:
@@ -372,6 +392,8 @@ def parse_args():
     p.add_argument("--gens", type=int, default=50, help="Maksymalna liczba generacji")
     p.add_argument("--max-env-steps", type=int, default=None,
                    help="Zatrzymaj trening po tylu krokach środowiska (porównanie z PPO przy równym budżecie)")
+    p.add_argument("--max-time", type=float, default=None, metavar="MIN",
+                   help="Limit czasu ewolucji w minutach (porównanie metod przy równym czasie obliczeń)")
     p.add_argument("--max-steps", type=int, default=1500, help="Limit kroków epizodu (jak w PPO)")
     p.add_argument("--action-mode", default=DEFAULT_ACTION_MODE, choices=["separate", "combined"],
                    help="separate = [skręt, gaz, hamulec] (3 wyjścia), combined = [skręt, gaz/hamulec] (2 wyjścia)")

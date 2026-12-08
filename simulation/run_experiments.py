@@ -28,6 +28,11 @@ trajektorie (pierwsze ziarno) do <out>/traj/ - wejście dla simulation.plot_anal
 
 Jeśli w <out> jest plik human.csv (z simulation.human_player --out <out>/human.csv), trafia do tabeli.
 
+Porównanie przy równym czasie obliczeń (zamiast równej liczby kroków): --max-time MIN daje obu metodom ten sam
+limit czasu uczenia (bez limitu kroków). Wszystkie treningi powinny wtedy działać jednocześnie (--jobs co najmniej
+liczba treningów, --workers 1), żeby każdy miał to samo obciążenie procesora, np.:
+    python -m simulation.run_experiments --out experiments/v2_czas --seeds 0 1 2 3 4 --max-time 18 --jobs 10 --baseline
+
 Porównanie jest uczciwe względem liczby kroków środowiska. Czas treningu jest porównywalny tylko wtedy,
 gdy obie metody dostają tyle samo rdzeni (--workers) i nic innego nie obciąża komputera.
 """
@@ -92,6 +97,13 @@ def mu_args(args):
     return out
 
 
+def budget_args(args, steps_flag):
+    """Budżet treningu: limit czasu (--max-time, bez limitu kroków) albo liczba kroków środowiska."""
+    if args.max_time:
+        return ["--max-time", str(args.max_time)]
+    return [steps_flag, str(args.steps)]
+
+
 def reverse_args(args):
     return ["--include-reverse"] if args.include_reverse else []
 
@@ -105,7 +117,7 @@ def train_all(args, py):
                 print(f"[pomijam] {d} - trening zakończony")
             else:
                 jobs.append((f"train_ppo_s{seed}", [
-                    py, "-m", "simulation.train_ppo", "--steps", str(args.steps), "--seed", str(seed),
+                    py, "-m", "simulation.train_ppo", *budget_args(args, "--steps"), "--seed", str(seed),
                     "--n-envs", str(args.workers), "--render-every", "0", "--save-dir", d,
                     "--action-mode", args.action_mode, "--ent-coef", str(args.ppo_ent_coef),
                     "--scenario", *args.train] + reverse_args(args) + mu_args(args)))
@@ -115,7 +127,7 @@ def train_all(args, py):
                 print(f"[pomijam] {d} - trening zakończony")
             else:
                 jobs.append((f"train_neat_s{seed}", [
-                    py, "-m", "simulation.train_neat", "--gens", "100000", "--max-env-steps", str(args.steps),
+                    py, "-m", "simulation.train_neat", "--gens", "100000", *budget_args(args, "--max-env-steps"),
                     "--seed", str(seed), "--workers", str(args.workers), "--render-every", "0",
                     "--randomize-spawn", "--episodes-per-genome", str(args.neat_episodes),
                     "--save-dir", d, "--action-mode", args.action_mode, "--scenario", *args.train]
@@ -309,6 +321,8 @@ def main():
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     p.add_argument("--algos", nargs="+", default=["ppo", "neat"], choices=["ppo", "neat"])
     p.add_argument("--steps", type=int, default=1_500_000, help="Budżet kroków środowiska na jeden trening")
+    p.add_argument("--max-time", type=float, default=None, metavar="MIN",
+                   help="Zamiast budżetu kroków: ten sam limit czasu uczenia (minuty) dla obu metod")
     p.add_argument("--train", nargs="+", default=["track_02"],
                    help="Trasy treningowe (lub grupy: train, test, multitrack, all)")
     p.add_argument("--include-reverse", action="store_true", help="Trening także w przeciwnym kierunku tras")
@@ -350,6 +364,10 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     py = sys.executable
+    n_train = len(args.seeds) * len(args.algos)
+    if args.max_time and not args.skip_train and not args.summarize_only and args.jobs < n_train:
+        print(f"[UWAGA] --max-time przy --jobs {args.jobs} < {n_train} treningów: część treningów ruszy później, "
+              f"przy innym obciążeniu procesora, więc limity czasu nie będą w pełni porównywalne.")
     if not args.summarize_only:
         if not args.skip_train:
             train_all(args, py)

@@ -7,7 +7,12 @@ Przykłady (uruchamiać z katalogu głównego repozytorium):
     python -m simulation.train_ppo --scenario track_02 gen_01 gen_02 # trening na kilku trasach
     python -m simulation.train_ppo --scenario train --include-reverse  # trasy treningowe w obu kierunkach
     python -m simulation.train_ppo --play                           # odtworzenie najlepszego modelu
+    python -m simulation.train_ppo --max-time 18 --render-every 0    # limit czasu treningu: 18 min
     tensorboard --logdir models/ppo_track_02/tb                     # wykresy (opcjonalnie)
+
+Limit czasu (--max-time, minuty) liczony jest od początku uczenia (bez tworzenia środowisk i modelu);
+trening kończy się po pierwszym kroku, w którym limit został przekroczony. Gdy podano tylko --max-time,
+limit kroków (--steps) nie obowiązuje. Curriculum przyczepności liczy wtedy postęp względem czasu.
 
 Przy kilku trasach (lub --include-reverse) każde środowisko równoległe to MultiTrackEnv, które losuje
 trasę i kierunek jazdy przy każdym resecie (--track-sampling episode, domyślnie). --track-sampling worker
@@ -79,8 +84,27 @@ def run_episode(model, env, deterministic: bool = True):
 # ---------------------------------------------------------------------------
 # Callbacki
 # ---------------------------------------------------------------------------
+def training_progress(args, num_timesteps: int, elapsed_s: float) -> float:
+    """Postęp treningu w [0, 1]: względem limitu czasu, jeśli jest ustawiony, inaczej względem kroków."""
+    if args.max_time:
+        return min(1.0, elapsed_s / (60.0 * args.max_time))
+    return num_timesteps / args.steps
+
+
 def make_callbacks(args, variants, save_dir: str):
     from stable_baselines3.common.callbacks import BaseCallback
+
+    class TimeLimitCallback(BaseCallback):
+        """Kończy uczenie po przekroczeniu limitu czasu --max-time (sprawdzane po każdym kroku)."""
+
+        def _on_training_start(self) -> None:
+            self.t0 = time.perf_counter()
+
+        def _on_step(self) -> bool:
+            if time.perf_counter() - self.t0 >= 60.0 * args.max_time:
+                print(f"[LIMIT CZASU] {args.max_time} min - koniec treningu po {self.num_timesteps:,d} krokach")
+                return False
+            return True
 
     class EpisodeStatsCallback(BaseCallback):
         """Dopisuje do logów SB3/TensorBoard średni postęp i liczbę okrążeń z epizodów treningowych."""
@@ -178,16 +202,18 @@ def make_callbacks(args, variants, save_dir: str):
         def __init__(self):
             super().__init__()
             self.last = -10 ** 9
+            self.t0 = time.perf_counter()
 
         def _update(self):
             final = tuple(args.mu_scale_range) if args.mu_scale_range else (1.0, 1.0)
-            rng = curriculum_mu_range(self.num_timesteps / args.steps, args.mu_curriculum, final,
-                                      args.curriculum_frac)
+            progress = training_progress(args, self.num_timesteps, time.perf_counter() - self.t0)
+            rng = curriculum_mu_range(progress, args.mu_curriculum, final, args.curriculum_frac)
             self.training_env.env_method("set_mu_scale_range", rng)
             self.logger.record("train/mu_scale_lo", rng[0])
             self.logger.record("train/mu_scale_hi", rng[1])
 
         def _on_training_start(self) -> None:
+            self.t0 = time.perf_counter()
             self._update()
 
         def _on_step(self) -> bool:
@@ -197,6 +223,8 @@ def make_callbacks(args, variants, save_dir: str):
             return True
 
     callbacks = [EpisodeStatsCallback(), ProgressEvalCallback()]
+    if args.max_time:
+        callbacks.append(TimeLimitCallback())
     if args.mu_curriculum is not None:
         callbacks.append(MuCurriculumCallback())
     return callbacks
@@ -269,15 +297,18 @@ def train(args) -> None:
     run_info = {k: v for k, v in vars(args).items()}
     run_info["save_dir"] = save_dir
     run_info["variants"] = [variant_label(sc, rev) for sc, rev in variants]
+    budget = f"kroki: {args.steps:,d}" if args.steps else "kroki: bez limitu"
+    if args.max_time:
+        budget += f" | limit czasu: {args.max_time} min"
     print(f"Trening PPO | warianty ({len(variants)}): {', '.join(run_info['variants'])} | "
-          f"akcja: {args.action_mode} | środowiska: {args.n_envs} ({args.track_sampling}) | kroki: {args.steps:,d}"
+          f"akcja: {args.action_mode} | środowiska: {args.n_envs} ({args.track_sampling}) | {budget}"
           f" | ziarno: {args.seed}")
     for sc, rev in variants:
         print(f"  {variant_label(sc, rev)}: długość okrążenia {make_env(sc, reverse=rev).progress.lap_length:.1f} m")
 
     start = time.perf_counter()
     try:
-        model.learn(total_timesteps=args.steps, callback=CallbackList(make_callbacks(args, variants, save_dir)),
+        model.learn(total_timesteps=args.steps or 10 ** 12, callback=CallbackList(make_callbacks(args, variants, save_dir)),
                     tb_log_name="PPO")
     except KeyboardInterrupt:
         print("\nPrzerwano trening (Ctrl+C) - zapisuję bieżący model.")
@@ -331,7 +362,10 @@ def parse_args():
     p.add_argument("--track-sampling", default="episode", choices=["episode", "worker"],
                    help="Przy kilku trasach: episode = losowanie trasy w każdym epizodzie (MultiTrackEnv), "
                         "worker = stała trasa dla każdego środowiska równoległego")
-    p.add_argument("--steps", type=int, default=1_000_000, help="Liczba kroków środowiska")
+    p.add_argument("--steps", type=int, default=None,
+                   help="Liczba kroków środowiska (domyślnie 1 mln; przy samym --max-time bez limitu kroków)")
+    p.add_argument("--max-time", type=float, default=None, metavar="MIN",
+                   help="Limit czasu uczenia w minutach (porównanie metod przy równym czasie obliczeń)")
     p.add_argument("--n-envs", type=int, default=min(8, os.cpu_count() or 1), help="Równoległe środowiska")
     p.add_argument("--max-steps", type=int, default=1500, help="Limit kroków epizodu (jak w NEAT)")
     p.add_argument("--action-mode", default=DEFAULT_ACTION_MODE, choices=["separate", "combined"],
@@ -378,6 +412,8 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
+    if args.steps is None and not args.max_time:
+        args.steps = 1_000_000
     if args.play:
         play(args)
     else:

@@ -174,7 +174,8 @@ przyczepność w każdym epizodzie - trening odporności na zmienną trakcję), 
 (domyślnie 0.01), `--gamma` (domyślnie 0.995 - dłuższy horyzont, potrzebny do nauki hamowania przed
 zakrętami), `--log-std-init` (domyślnie -1.0) i `--log-std-init-steer` (domyślnie -2.0; przy dużej prędkości
 kilka stopni skrętu kół to ~1 g przyspieszenia bocznego, więc szum eksploracji na skręcie musi być mały),
-NEAT: `--fitness reward|distance`
+`--max-time MIN` (limit czasu
+uczenia zamiast liczby kroków; obie metody), NEAT: `--fitness reward|distance`
 (domyślnie `reward` = ten sam sygnał co PPO), `--episodes-per-genome`, `--randomize-spawn`.
 
 **Curriculum przyczepności** (`--mu-curriculum 2.0 --curriculum-frac 0.5`, obie metody): trening zaczyna się przy
@@ -218,6 +219,8 @@ python -m simulation.run_all_series --seeds 0 1 2 3 4 --jobs 11
 python -m simulation.run_experiments --out experiments/v2 --seeds 0 1 2 3 4 --baseline --resume
 python -m simulation.run_experiments --out experiments/v2_mu --seeds 0 1 2 3 4 --train-mu-range 0.5 1.0 --resume
 python -m simulation.run_experiments --dry-run                      # podgląd poleceń
+# porównanie przy równym czasie obliczeń zamiast równej liczby kroków (wszystkie treningi naraz)
+python -m simulation.run_experiments --out experiments/v2_czas --seeds 0 1 2 3 4 --max-time 25 --jobs 10 --baseline --resume
 
 # tablice LaTeX i wykresy do rozdziału 7
 python -m simulation.report --series A=experiments/v2 B=experiments/v2_mu --out results/raport_v2
