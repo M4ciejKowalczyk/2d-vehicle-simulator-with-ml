@@ -232,6 +232,45 @@ W katalogu serii powstają: modele, `eval.csv` (trasy × mnożniki μ × przejaz
 `trakcja.png`, `czasy_okrazen.png`, `miejsca_awarii.png` oraz `podsumowanie.json`. Porównanie jest uczciwe
 względem kroków środowiska i zasobów: każdy przebieg korzysta z jednego wątku (`--workers 1`).
 
+## Trening na wielu trasach (gałąź `multitrack-env`)
+
+Zestaw tras do badania generalizacji: trzy treningowe i cztery testowe (niewidziane w treningu, ocena
+zero-shot). Każdą można przejechać w kierunku domyślnym albo przeciwnym (wariant `<trasa>_rev`).
+
+| grupa | trasy | okrążenie |
+|---|---|---|
+| `train` | `train_01_basic` (geometria jak `track_02`, plamy lodu), `train_02_mixed_grip` (żwir i lód), `train_03_hills` (wzniesienia) | 401 / 1372 / 624 m |
+| `test` | `test_01_geometry` (sama geometria), `test_02_grip_traps` (pułapki żwiru i lodu), `test_03_elevations` (wzniesienia), `test_04_shortcuts` (odgałęzienia i skróty) | 1242 / 1408 / 850 / 1347 m |
+
+Grupy (`train`, `test`, `multitrack` = obie, `all` = wszystkie trasy) można podawać w `--scenario` zamiast
+nazw tras. Mapy wysokości `train_03`/`test_03` są wygładzone (16 bit), a `max_height` dobrano tak, by 95.
+percentyl nachylenia na torze wynosił ok. 10%.
+
+```bash
+# trening: każde środowisko to MultiTrackEnv, który losuje trasę i kierunek przy każdym resecie
+python -m simulation.train_ppo  --scenario train --include-reverse --steps 3000000 --render-every 0
+python -m simulation.train_neat --scenario train --include-reverse --max-env-steps 3000000 --gens 100000 --render-every 0
+# ocena: trasy testowe w obu kierunkach, szum obserwacji, zapis trajektorii
+python -m simulation.evaluate --algo ppo --model models/ppo_train_rev/best_model.zip --scenario train test \
+    --include-reverse --mu-scale 1 0.5 --episodes 5 --randomize-spawn --save-trajectory results/traj --out results/eval_mt.csv
+python -m simulation.evaluate --algo ppo --model models/ppo_train_rev/best_model.zip --scenario test \
+    --include-reverse --obs-noise 0.03 --episodes 5 --out results/eval_mt_noise.csv
+# cała seria (trening + ocena + krzywe uczenia + summary.md); wyniki z szumem w osobnym eval_noise.csv
+python -m simulation.run_experiments --out experiments/multitrack --seeds 0 1 2 --train train --include-reverse \
+    --eval train test --eval-reverse --obs-noise 0.03 0.06 --save-trajectory --baseline --resume
+# wykresy: degradacja przyczepności, styl jazdy, trajektorie z profilem prędkości
+python -m simulation.plot_analysis traction --csv experiments/multitrack/eval.csv --scenario test_02_grip_traps --out results/traction.png
+python -m simulation.plot_analysis behavior --csv experiments/multitrack/eval.csv --scenario test_01_geometry --out results/behavior.png
+python -m simulation.plot_analysis trajectory --scenario test_01_geometry \
+    --traj experiments/multitrack/traj/ppo_ppo_s0_test_01_geometry_mu1.00_ep0.csv \
+           experiments/multitrack/traj/neat_neat_s0_test_01_geometry_mu1.00_ep0.csv --labels PPO NEAT --out results/traj.png
+```
+
+`--track-sampling worker` (PPO) przywraca wcześniejszy podział tras: każde środowisko równoległe ma jedną
+stałą trasę. `evaluate.py` zapisuje dodatkowo miary stylu jazdy (`steer_jerk`, `slip_p95`, `brake_pct`,
+`full_throttle_pct`, `lidar_min_p05_m` - margines od krawędzi, `inference_us`) oraz kolumny `reverse`, `obs_noise`
+i `num_params`; nowe kolumny są na końcu, więc `report.py` czyta pliki bez zmian.
+
 ## Analiza topologii NEAT
 
 ```bash
@@ -270,13 +309,14 @@ modele od nowa (np. `run_experiments`). Modele zgodne z obecną fizyką, pokazan
 ```
 simulation/
   engine/      car_physics.py (model pojazdu), track.py (nawierzchnie), sensors.py, progress.py
-  envs/        car_env.py (Gymnasium), test_env.py
+  envs/        car_env.py (Gymnasium), multi_track_env.py (losowanie trasy w epizodzie), test_env.py
   render/      pygame_viewer.py
   inputs/      human_inputs.py
   scenarios.py           wspólne definicje tras
   train_ppo.py, train_neat.py, evaluate.py
   run_experiments.py     seria eksperymentów + tabela zbiorcza
   plot_training.py, neat_topology.py, record_video.py
+  plot_analysis.py       wykresy trakcji, stylu jazdy i trajektorii
   physics_check.py       weryfikacja modelu fizycznego
   baseline_controller.py regulator referencyjny (pure pursuit)
   human_player.py        jazda manualna / human baseline

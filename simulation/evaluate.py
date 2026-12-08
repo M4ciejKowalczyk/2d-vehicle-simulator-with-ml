@@ -11,6 +11,9 @@ Przykłady (z katalogu głównego repozytorium):
         --out results/eval.csv
     # punkt odniesienia: przejazd człowieka (klawiatura/kontroler), 3 okrążenia, te same miary
     python -m simulation.evaluate --algo human --render --max-laps 3 --episodes 3 --out results/human.csv
+    # trasy testowe (zero-shot) w obu kierunkach, szum obserwacji i zapis trajektorii do plot_analysis
+    python -m simulation.evaluate --algo ppo --model models/ppo_train_rev/best_model.zip --scenario test \
+        --include-reverse --obs-noise 0.03 --save-trajectory results/traj --out results/eval.csv
 
 Miary (dla każdego epizodu):
     completed    - czy ukończono co najmniej jedno pełne okrążenie
@@ -25,6 +28,15 @@ Miary (dla każdego epizodu):
                    albo siła wzdłużna przekracza mu*F_z)
     grip_usage_mean - średnie wykorzystanie przyczepności |F|/(mu*F_z) (1.0 = jazda na granicy)
     reward       - suma nagród CarEnv
+  styl jazdy (do simulation.plot_analysis behavior):
+    slip_p95     - 95. percentyl |v_y| [m/s]
+    steer_jerk   - średnia |zmiana skrętu| między krokami (szarpanie kierownicą)
+    full_throttle_pct, brake_pct - udział kroków z gazem > 0.9 / z hamowaniem > 0.1 [%]
+    lidar_min_mean_m, lidar_min_p05_m - średnia i 5. percentyl najkrótszego promienia lidaru [m]
+                   (margines od krawędzi toru)
+    inference_us - średni czas wyznaczenia akcji przez agenta [µs]
+
+Kolumna scenario zawiera nazwę wariantu: trasa albo trasa_rev (jazda w przeciwnym kierunku, --include-reverse).
 """
 from __future__ import annotations
 
@@ -34,11 +46,11 @@ import math
 import os
 import sys
 import time
-from typing import List
+from typing import List, Optional
 
 import numpy as np
 
-from simulation.scenarios import SCENARIOS, make_env, make_track
+from simulation.scenarios import SCENARIO_CHOICES, expand_variants, make_env, make_track, variant_label
 
 DEFAULT_NEAT_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", "neat_config.txt")
 
@@ -122,11 +134,33 @@ def _bring_window_to_front(caption: str) -> None:
         pass
 
 
-def run_episode(agent, env, seed: int | None, max_laps: int | None = None, wait_for_input: bool = False):
+def _pedals(action, action_mode: str):
+    """(skręt, gaz, hamulec) z akcji agenta, w zakresach [-1, 1], [0, 1], [0, 1]."""
+    a = np.clip(np.asarray(action, dtype=np.float32).reshape(-1), -1.0, 1.0)
+    if action_mode == "combined":
+        return float(a[0]), max(0.0, float(a[1])), max(0.0, -float(a[1]))
+    return float(a[0]), max(0.0, float(a[1])), max(0.0, float(a[2]))
+
+
+def _apply_obs_noise(obs, noise_std: float, rng: np.random.Generator):
+    """Gaussowski szum obserwacji (test odporności na zakłócenia sensorów); wynik przycięty do [-1, 1]."""
+    if noise_std <= 0.0:
+        return obs
+    noisy = obs + rng.normal(0.0, noise_std, size=obs.shape).astype(np.float32)
+    return np.clip(noisy, -1.0, 1.0)
+
+
+def run_episode(agent, env, seed: int | None, max_laps: int | None = None, wait_for_input: bool = False,
+                obs_noise: float = 0.0, trajectory: Optional[list] = None):
     """
     Jeden epizod. max_laps - zakończ po tylu okrążeniach (oszczędza czas, przydatne dla człowieka).
     wait_for_input - (tryb człowieka) symulacja rusza dopiero po pierwszym wciśnięciu gazu.
+    obs_noise - odchylenie std szumu dodawanego do obserwacji agenta (środowisko widzi stan bez szumu).
+    trajectory - lista, do której dopisywane są kolejne stany pojazdu (pozycja, prędkość, sterowanie).
     """
+    rng = np.random.default_rng(seed)
+    action_mode = getattr(env, "action_mode", "separate")
+    max_lidar = float(getattr(env.sensor, "max_lidar_range", 40.0))
     obs, info = env.reset(seed=seed)
     if wait_for_input:
         # okno trzeba utworzyć przed pierwszym odczytem klawiatury (pygame.key wymaga zainicjowanego wideo)
@@ -139,12 +173,37 @@ def run_episode(agent, env, seed: int | None, max_laps: int | None = None, wait_
         _bring_window_to_front("Jazda człowieka - strzałki lub W/A/S/D")
     done = False
     total_reward = 0.0
-    slip = []
+    slip, steer_jerk, lidar_min, infer_s = [], [], [], []
+    full_throttle = brake = 0
+    prev_steer = None
     while not done:
-        obs, reward, terminated, truncated, info = env.step(agent.act(obs))
+        obs_in = _apply_obs_noise(obs, obs_noise, rng)
+        t0 = time.perf_counter()
+        action = agent.act(obs_in)
+        infer_s.append(time.perf_counter() - t0)
+        steer, throttle, brake_v = _pedals(action, action_mode)
+        full_throttle += throttle > 0.9
+        brake += brake_v > 0.1
+        if prev_steer is not None:
+            steer_jerk.append(abs(steer - prev_steer))
+        prev_steer = steer
+
+        obs, reward, terminated, truncated, info = env.step(action)
         total_reward += reward
         slip.append(abs(env.car.v_y))
+        reading = env.last_sensor_reading
+        if reading is not None:
+            lidar_min.append(float(np.min(reading.lidar_distances)) * max_lidar)
+        if trajectory is not None:
+            trajectory.append({
+                "step": info["steps"], "sim_time_s": round(info["sim_time"], 3),
+                "x": round(float(env.car.x), 3), "y": round(float(env.car.y), 3),
+                "heading": round(float(env.car.heading), 4), "speed_kph": round(float(info["speed_kph"]), 2),
+                "v_y": round(float(env.car.v_y), 3), "steering": round(steer, 3), "throttle": round(throttle, 3),
+                "brake": round(brake_v, 3), "progress_m": round(float(info["progress"]), 2),
+            })
         done = terminated or truncated or (max_laps is not None and info["laps"] >= max_laps)
+    n = max(1, len(infer_s))
 
     lap_times = info["lap_times"]
     return {
@@ -164,6 +223,13 @@ def run_episode(agent, env, seed: int | None, max_laps: int | None = None, wait_
         "reward": total_reward,
         "steps": info["steps"],
         "sim_time_s": info["sim_time"],
+        "slip_p95": float(np.percentile(slip, 95)) if slip else 0.0,
+        "steer_jerk": float(np.mean(steer_jerk)) if steer_jerk else 0.0,
+        "full_throttle_pct": 100.0 * full_throttle / n,
+        "brake_pct": 100.0 * brake / n,
+        "lidar_min_mean_m": float(np.mean(lidar_min)) if lidar_min else math.nan,
+        "lidar_min_p05_m": float(np.percentile(lidar_min, 5)) if lidar_min else math.nan,
+        "inference_us": 1e6 * float(np.mean(infer_s)) if infer_s else 0.0,
     }
 
 
@@ -181,19 +247,40 @@ def summarize(rows: List[dict]) -> dict:
 CSV_FIELDS = ["algo", "model", "scenario", "mu_scale", "episode", "seed", "randomize_spawn", "lap_length_m",
               "completed", "laps", "first_lap_s", "best_lap_s", "offtrack", "stuck", "wrong_way", "progress_m",
               "lap_fraction", "avg_speed_kph", "mean_slip", "sliding_frac", "grip_usage_mean", "reward", "steps",
-              "sim_time_s"]
+              "sim_time_s",
+              # kolumny dodane na gałęzi multitrack-env (na końcu, żeby starsze skrypty czytały CSV bez zmian)
+              "reverse", "obs_noise", "slip_p95", "steer_jerk", "full_throttle_pct", "brake_pct",
+              "lidar_min_mean_m", "lidar_min_p05_m", "inference_us", "num_params"]
 
 
 def append_rows(path: str, rows: List[dict]) -> None:
     """Dopisuje wyniki epizodów do CSV (nagłówek tylko przy nowym pliku)."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    new_file = not os.path.exists(path)
+    new_file = not os.path.exists(path) or os.path.getsize(path) == 0
+    fields = CSV_FIELDS
+    if not new_file:
+        # Dopisywanie do pliku ze starszym nagłówkiem: zachowujemy jego kolumny (nowe miary są pomijane)
+        with open(path, newline="") as f:
+            fields = next(csv.reader(f), CSV_FIELDS)
+        if fields != CSV_FIELDS:
+            print(f"[UWAGA] {path} ma inny nagłówek niż bieżący CSV_FIELDS - zapisuję tylko jego kolumny.")
     with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=CSV_FIELDS, lineterminator="\n")
+        w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n", extrasaction="ignore")
         if new_file:
             w.writeheader()
         for r in rows:
-            w.writerow({k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items() if k in CSV_FIELDS})
+            w.writerow({k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()})
+
+
+def save_trajectory_csv(path: str, trajectory: List[dict]) -> None:
+    """Zapisuje trajektorię jednego przejazdu (wiersz na krok agenta)."""
+    if not trajectory:
+        return
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(trajectory[0].keys()), lineterminator="\n")
+        w.writeheader()
+        w.writerows(trajectory)
 
 
 def fmt(ms, digits=1, pct=False):
@@ -205,12 +292,26 @@ def fmt(ms, digits=1, pct=False):
     return f"{mean:.{digits}f} ± {std:.{digits}f}"
 
 
+def _model_tag(model_path: str) -> str:
+    """Krótka nazwa modelu do nazw plików trajektorii (np. 'ppo_s0' z .../ppo_s0/best_model.zip)."""
+    stem = os.path.splitext(os.path.basename(model_path))[0]
+    if stem in ("best_model", "final_model", "best_neat_genome"):
+        return os.path.basename(os.path.dirname(os.path.abspath(model_path))) or stem
+    return stem
+
+
 def main():
     p = argparse.ArgumentParser(description="Ewaluacja agentów PPO / NEAT na tych samych trasach")
     p.add_argument("--algo", required=True, choices=["ppo", "neat", "human"])
     p.add_argument("--model", default=None, help="Model .zip (PPO) lub .pkl (NEAT); niepotrzebny dla human")
     p.add_argument("--neat-config", default=DEFAULT_NEAT_CONFIG)
-    p.add_argument("--scenario", nargs="+", default=["track_02"], choices=sorted(SCENARIOS))
+    p.add_argument("--scenario", nargs="+", default=["track_02"], choices=SCENARIO_CHOICES,
+                   help="Trasy ewaluacyjne; grupy: train, test, multitrack, all")
+    p.add_argument("--include-reverse", action="store_true", help="Oceniaj także w przeciwnym kierunku tras")
+    p.add_argument("--obs-noise", type=float, default=0.0,
+                   help="Odchylenie std gaussowskiego szumu obserwacji agenta (test odporności sensorów)")
+    p.add_argument("--save-trajectory", default=None, metavar="DIR",
+                   help="Katalog na trajektorie przejazdów (CSV; wejście dla plot_analysis trajectory)")
     p.add_argument("--mu-scale", nargs="+", type=float, default=[1.0],
                    help="Mnożnik przyczepności wszystkich nawierzchni (można podać kilka)")
     p.add_argument("--episodes", type=int, default=3)
@@ -229,35 +330,44 @@ def main():
     agent = load_agent(args.algo, args.model, args.neat_config)
     all_rows = []
     print(f"\nAgent: {args.algo.upper()} ({args.model}), parametry sieci: {agent.num_params}, "
-          f"akcja: {agent.action_mode}")
-    header = (f"{'trasa':<15}{'mu x':>6}{'ukończone':>11}{'okrążenia':>14}{'1. okr. [s]':>16}"
+          f"akcja: {agent.action_mode}" + (f", szum obserwacji: {args.obs_noise}" if args.obs_noise else ""))
+    header = (f"{'trasa':<24}{'mu x':>6}{'ukończone':>11}{'okrążenia':>14}{'1. okr. [s]':>16}"
               f"{'najl. okr. [s]':>16}{'wyjazdy':>9}{'postęp [m]':>18}{'śr. km/h':>15}{'poślizg':>13}"
               f"{'czas w poślizgu':>17}")
     print(header)
     print("-" * len(header))
 
-    for scenario in args.scenario:
+    model_tag = _model_tag(args.model) if args.algo != "human" else "human"
+    for scenario_name, rev in expand_variants(args.scenario, include_reverse=args.include_reverse):
+        scenario = variant_label(scenario_name, rev)
         for mu_scale in args.mu_scale:
-            track = make_track(scenario, mu_scale=mu_scale)
-            env = make_env(scenario, track=track, max_episode_steps=args.max_steps,
+            track = make_track(scenario_name, mu_scale=mu_scale)
+            env = make_env(scenario_name, track=track, reverse=rev, max_episode_steps=args.max_steps,
                            randomize_spawn=args.randomize_spawn, action_mode=agent.action_mode,
                            render_mode="human" if args.render else None)
             rows = []
             t0 = time.perf_counter()
             for ep in range(args.episodes):
                 seed = args.seed + ep
-                r = run_episode(agent, env, seed, max_laps=args.max_laps, wait_for_input=args.algo == "human")
+                traj = [] if args.save_trajectory else None
+                r = run_episode(agent, env, seed, max_laps=args.max_laps, wait_for_input=args.algo == "human",
+                                obs_noise=args.obs_noise, trajectory=traj)
                 r.update(algo=args.algo, model=args.model, scenario=scenario, mu_scale=mu_scale,
                          episode=ep, seed=seed, randomize_spawn=int(args.randomize_spawn),
-                         lap_length_m=round(env.progress.lap_length, 1))
+                         lap_length_m=round(env.progress.lap_length, 1), reverse=int(rev),
+                         obs_noise=args.obs_noise, num_params=agent.num_params)
                 rows.append(r)
+                if traj:
+                    noise = f"_noise{args.obs_noise:g}" if args.obs_noise else ""
+                    fname = f"{args.algo}_{model_tag}_{scenario}_mu{mu_scale:.2f}{noise}_ep{ep}.csv"
+                    save_trajectory_csv(os.path.join(args.save_trajectory, fname), traj)
                 if args.algo == "human":
                     msg = (f"okrążenia {r['laps']}, najlepsze okrążenie {r['best_lap_s']:.2f} s" if r["laps"]
                            else "bez ukończonego okrążenia")
                     print(f"Przejazd {ep + 1}/{args.episodes}: {msg}", flush=True)
             env.close()
             s = summarize(rows)
-            print(f"{scenario:<15}{mu_scale:>6.2f}{fmt(s['completed'], pct=True):>11}{fmt(s['laps']):>14}"
+            print(f"{scenario:<24}{mu_scale:>6.2f}{fmt(s['completed'], pct=True):>11}{fmt(s['laps']):>14}"
                   f"{fmt(s['first_lap_s'], 2):>16}{fmt(s['best_lap_s'], 2):>16}{fmt(s['offtrack'], pct=True):>9}"
                   f"{fmt(s['progress_m']):>18}{fmt(s['avg_speed_kph']):>15}{fmt(s['mean_slip'], 2):>13}"
                   f"{fmt(s['sliding_frac'], pct=True):>17}"

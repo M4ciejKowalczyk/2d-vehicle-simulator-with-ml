@@ -5,8 +5,13 @@ Przykłady (uruchamiać z katalogu głównego repozytorium):
     python -m simulation.train_ppo --steps 1000000                 # trening na track_02
     python -m simulation.train_ppo --steps 1000000 --render-every 0  # bez podglądu
     python -m simulation.train_ppo --scenario track_02 gen_01 gen_02 # trening na kilku trasach
+    python -m simulation.train_ppo --scenario train --include-reverse  # trasy treningowe w obu kierunkach
     python -m simulation.train_ppo --play                           # odtworzenie najlepszego modelu
     tensorboard --logdir models/ppo_track_02/tb                     # wykresy (opcjonalnie)
+
+Przy kilku trasach (lub --include-reverse) każde środowisko równoległe to MultiTrackEnv, które losuje
+trasę i kierunek jazdy przy każdym resecie (--track-sampling episode, domyślnie). --track-sampling worker
+przywraca wcześniejszy podział: środowisko i ma na stałe trasę i % liczba_tras.
 
 Wynik treningu (katalog models/ppo_<scenariusze>/):
     best_model.zip   - model z najlepszą ewaluacją (postęp wzdłuż toru, średnio na trasach treningowych)
@@ -25,7 +30,8 @@ import time
 
 import numpy as np
 
-from simulation.scenarios import SCENARIOS, curriculum_mu_range, make_env
+from simulation.scenarios import (SCENARIO_CHOICES, curriculum_mu_range, expand_variants, make_env,
+                                  make_training_env, variant_label)
 
 EP_INFO_KEYS = ("progress", "laps", "offtrack", "stuck", "wrong_way", "sliding_frac")
 
@@ -36,18 +42,22 @@ EP_INFO_KEYS = ("progress", "laps", "offtrack", "stuck", "wrong_way", "sliding_f
 DEFAULT_ACTION_MODE = "separate"
 
 
-def _env_factory(scenario: str, max_steps: int, randomize_spawn: bool, monitor_dir: str | None, rank: int,
+def _env_factory(variants, max_steps: int, randomize_spawn: bool, monitor_dir: str | None, rank: int,
                  action_mode: str = DEFAULT_ACTION_MODE, random_start: bool = False, mu_scale_range=None):
-    """Zwraca funkcję tworzącą środowisko (wymagane przez SubprocVecEnv)."""
+    """
+    Zwraca funkcję tworzącą środowisko (wymagane przez SubprocVecEnv).
+    :param variants: lista wariantów [(trasa, reverse)]; jeden -> CarEnv, kilka -> MultiTrackEnv
+    """
 
     def _init():
         from stable_baselines3.common.monitor import Monitor
 
-        env = make_env(scenario, max_episode_steps=max_steps, randomize_spawn=randomize_spawn,
-                       action_mode=action_mode, random_start=random_start, mu_scale_range=mu_scale_range)
+        env = make_training_env(variants, max_episode_steps=max_steps, randomize_spawn=randomize_spawn,
+                                action_mode=action_mode, random_start=random_start, mu_scale_range=mu_scale_range)
         env.reset(seed=rank)
         if monitor_dir is not None:
-            env = Monitor(env, os.path.join(monitor_dir, str(rank)), info_keywords=EP_INFO_KEYS)
+            keys = EP_INFO_KEYS + (("variant",) if len(variants) > 1 else ())
+            env = Monitor(env, os.path.join(monitor_dir, str(rank)), info_keywords=keys)
         return env
 
     return _init
@@ -69,7 +79,7 @@ def run_episode(model, env, deterministic: bool = True):
 # ---------------------------------------------------------------------------
 # Callbacki
 # ---------------------------------------------------------------------------
-def make_callbacks(args, save_dir: str):
+def make_callbacks(args, variants, save_dir: str):
     from stable_baselines3.common.callbacks import BaseCallback
 
     class EpisodeStatsCallback(BaseCallback):
@@ -95,10 +105,10 @@ def make_callbacks(args, save_dir: str):
 
         def __init__(self):
             super().__init__()
-            # Ewaluacja na każdej trasie treningowej (deterministyczny start)
-            self.eval_envs = [make_env(sc, max_episode_steps=args.max_steps, randomize_spawn=False,
+            # Ewaluacja na każdym wariancie treningowym (trasa, kierunek), deterministyczny start
+            self.eval_envs = [make_env(sc, reverse=rev, max_episode_steps=args.max_steps, randomize_spawn=False,
                                        action_mode=args.action_mode)
-                              for sc in args.scenario]
+                              for sc, rev in variants]
             self.render_env = None
             self.best_score = -np.inf
             self.last_eval = 0
@@ -150,7 +160,8 @@ def make_callbacks(args, save_dir: str):
             if args.render_every > 0 and self.num_timesteps - self.last_render >= args.render_every:
                 self.last_render = self.num_timesteps
                 if self.render_env is None:
-                    self.render_env = make_env(args.scenario[0], max_episode_steps=args.max_steps,
+                    sc, rev = variants[0]
+                    self.render_env = make_env(sc, reverse=rev, max_episode_steps=args.max_steps,
                                                render_mode="human", action_mode=args.action_mode)
                 print(f"  --> [PODGLĄD] kroki {self.num_timesteps:,d}")
                 run_episode(self.model, self.render_env, deterministic=True)
@@ -201,12 +212,18 @@ def train(args) -> None:
     from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
     torch.set_num_threads(1)  # sieć jest mała; wątki lepiej oddać środowiskom
-    save_dir = args.save_dir or os.path.join("models", "ppo_" + "+".join(args.scenario))
+    variants = expand_variants(args.scenario, include_reverse=args.include_reverse)
+    save_dir = args.save_dir or os.path.join("models", "ppo_" + run_tag(args))
     monitor_dir = os.path.join(save_dir, "monitor")
     os.makedirs(monitor_dir, exist_ok=True)
 
-    # Przy kilku trasach środowiska równoległe dostają je po kolei (round-robin)
-    factories = [_env_factory(args.scenario[i % len(args.scenario)], args.max_steps, not args.no_randomize,
+    # Przy kilku wariantach: każde środowisko losuje trasę w każdym epizodzie (episode)
+    # albo środowiska równoległe dostają warianty po kolei, na stałe (worker)
+    if args.track_sampling == "worker":
+        env_variants = [[variants[i % len(variants)]] for i in range(args.n_envs)]
+    else:
+        env_variants = [variants] * args.n_envs
+    factories = [_env_factory(env_variants[i], args.max_steps, not args.no_randomize,
                               monitor_dir, i, args.action_mode, not args.no_random_start,
                               tuple(args.mu_scale_range) if args.mu_scale_range else None)
                  for i in range(args.n_envs)]
@@ -251,15 +268,16 @@ def train(args) -> None:
 
     run_info = {k: v for k, v in vars(args).items()}
     run_info["save_dir"] = save_dir
-    print(f"Trening PPO | trasy: {', '.join(args.scenario)} | akcja: {args.action_mode} | "
-          f"środowiska: {args.n_envs} | kroki: {args.steps:,d}"
+    run_info["variants"] = [variant_label(sc, rev) for sc, rev in variants]
+    print(f"Trening PPO | warianty ({len(variants)}): {', '.join(run_info['variants'])} | "
+          f"akcja: {args.action_mode} | środowiska: {args.n_envs} ({args.track_sampling}) | kroki: {args.steps:,d}"
           f" | ziarno: {args.seed}")
-    for sc in args.scenario:
-        print(f"  {sc}: długość okrążenia {make_env(sc).progress.lap_length:.1f} m")
+    for sc, rev in variants:
+        print(f"  {variant_label(sc, rev)}: długość okrążenia {make_env(sc, reverse=rev).progress.lap_length:.1f} m")
 
     start = time.perf_counter()
     try:
-        model.learn(total_timesteps=args.steps, callback=CallbackList(make_callbacks(args, save_dir)),
+        model.learn(total_timesteps=args.steps, callback=CallbackList(make_callbacks(args, variants, save_dir)),
                     tb_log_name="PPO")
     except KeyboardInterrupt:
         print("\nPrzerwano trening (Ctrl+C) - zapisuję bieżący model.")
@@ -280,11 +298,13 @@ def train(args) -> None:
 def play(args) -> None:
     from stable_baselines3 import PPO
 
-    model_path = args.model or os.path.join("models", "ppo_" + "+".join(args.scenario), "best_model.zip")
+    model_path = args.model or os.path.join("models", "ppo_" + run_tag(args), "best_model.zip")
     model = PPO.load(model_path, device="cpu")
     mode = "separate" if model.action_space.shape[0] == 3 else "combined"
-    env = make_env(args.scenario[0], max_episode_steps=args.max_steps * 2, render_mode="human", action_mode=mode)
-    print(f"Odtwarzanie {model_path} na {args.scenario[0]} (Ctrl+C kończy)...")
+    sc = expand_variants(args.scenario)[0][0]
+    env = make_env(sc, reverse=args.reverse, max_episode_steps=args.max_steps * 2, render_mode="human",
+                   action_mode=mode)
+    print(f"Odtwarzanie {model_path} na {variant_label(sc, args.reverse)} (Ctrl+C kończy)...")
     try:
         while True:
             reward, info = run_episode(model, env, deterministic=True)
@@ -297,10 +317,20 @@ def play(args) -> None:
         env.close()
 
 
+def run_tag(args) -> str:
+    """Nazwa katalogu wyników z listy tras (np. 'track_02', 'train_rev')."""
+    return "+".join(args.scenario) + ("_rev" if args.include_reverse else "")
+
+
 def parse_args():
     p = argparse.ArgumentParser(description="Trening i odtwarzanie PPO w symulatorze 2D")
-    p.add_argument("--scenario", nargs="+", default=["track_02"], choices=sorted(SCENARIOS),
-                   help="Trasa (lub kilka tras) treningowych")
+    p.add_argument("--scenario", nargs="+", default=["track_02"], choices=SCENARIO_CHOICES,
+                   help="Trasa (lub kilka tras) treningowych; grupy: train, test, multitrack, all")
+    p.add_argument("--include-reverse", action="store_true",
+                   help="Trenuj także w przeciwnym kierunku każdej trasy")
+    p.add_argument("--track-sampling", default="episode", choices=["episode", "worker"],
+                   help="Przy kilku trasach: episode = losowanie trasy w każdym epizodzie (MultiTrackEnv), "
+                        "worker = stała trasa dla każdego środowiska równoległego")
     p.add_argument("--steps", type=int, default=1_000_000, help="Liczba kroków środowiska")
     p.add_argument("--n-envs", type=int, default=min(8, os.cpu_count() or 1), help="Równoległe środowiska")
     p.add_argument("--max-steps", type=int, default=1500, help="Limit kroków epizodu (jak w NEAT)")
@@ -342,6 +372,7 @@ def parse_args():
     # Odtwarzanie
     p.add_argument("--play", action="store_true", help="Odtwórz zapisany model zamiast trenować")
     p.add_argument("--model", default=None, help="Ścieżka do modelu .zip (domyślnie best_model.zip)")
+    p.add_argument("--reverse", action="store_true", help="Odtwarzaj w przeciwnym kierunku trasy (--play)")
     return p.parse_args()
 
 

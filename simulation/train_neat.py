@@ -6,6 +6,7 @@ Przykłady (z katalogu głównego repozytorium):
     python -m simulation.train_neat --gens 50 --render-every 0 --workers 8  # bez podglądu, 8 procesów
     python -m simulation.train_neat --max-env-steps 2000000 --seed 1        # budżet kroków jak w PPO
     python -m simulation.train_neat --scenario track_02 gen_01 gen_02       # trening na kilku trasach
+    python -m simulation.train_neat --scenario train --include-reverse      # trasy treningowe w obu kierunkach
     python -m simulation.train_neat --play --model models/neat_track_02/best_neat_genome.pkl
 
 Wynik treningu (katalog --save-dir, domyślnie models/neat_<scenariusze>):
@@ -19,7 +20,8 @@ Fitness:
     reward   (domyślnie) - suma nagród z CarEnv, czyli ten sam sygnał, który optymalizuje PPO,
     distance (pierwotny) - droga wzdłuż osi auta + premia za prędkość - kara za szarpanie kierownicą
                            (podatny na "jazdę w kółko", zostawiony do porównań).
-Przy kilku trasach i/lub kilku przejazdach na genom fitness jest średnią.
+Przy kilku trasach (wariantach trasa/kierunek) i/lub kilku przejazdach na genom fitness jest średnią;
+każdy genom jest oceniany na wszystkich wariantach.
 """
 from __future__ import annotations
 
@@ -35,7 +37,8 @@ import time
 import neat
 import numpy as np
 
-from simulation.scenarios import SCENARIOS, curriculum_mu_range, make_env
+from simulation.scenarios import (SCENARIO_CHOICES, curriculum_mu_range, expand_variants, make_env, make_track,
+                                  variant_label)
 
 DEFAULT_CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "configs", "neat_config.txt")
 STEER = 0  # indeks skrętu w akcji (w obu trybach pierwsza składowa)
@@ -74,13 +77,18 @@ def genome_action_mode(genome, default: str = "separate") -> str:
 _WORKER = {}
 
 
-def _init_worker(config_path, scenarios, max_steps, randomize_spawn, fitness_mode, episodes_per_genome,
+def _init_worker(config_path, variants, max_steps, randomize_spawn, fitness_mode, episodes_per_genome,
                  action_mode="separate", random_start=False, mu_scale_range=None):
+    """:param variants: lista wariantów [(trasa, reverse)]; oba kierunki trasy współdzielą obiekt Track."""
     _WORKER["config"] = load_config(config_path, action_mode)
-    _WORKER["envs"] = [make_env(sc, max_episode_steps=max_steps, randomize_spawn=randomize_spawn,
-                                action_mode=action_mode, random_start=random_start,
-                                mu_scale_range=mu_scale_range)
-                       for sc in scenarios]
+    tracks = {}
+    _WORKER["envs"] = []
+    for sc, rev in variants:
+        if sc not in tracks:
+            tracks[sc] = make_track(sc)
+        _WORKER["envs"].append(make_env(sc, track=tracks[sc], reverse=rev, max_episode_steps=max_steps,
+                                        randomize_spawn=randomize_spawn, action_mode=action_mode,
+                                        random_start=random_start, mu_scale_range=mu_scale_range))
     _WORKER["fitness_mode"] = fitness_mode
     _WORKER["episodes"] = episodes_per_genome
 
@@ -156,7 +164,8 @@ class NeatTrainer:
         self.config_path = config_path
         self.action_mode = action_mode
         self.config = load_config(config_path, action_mode)
-        self.scenarios = list(scenarios)
+        # Lista wariantów [(trasa, reverse)]; same nazwy tras oznaczają jazdę w kierunku domyślnym
+        self.scenarios = [v if isinstance(v, tuple) else (v, False) for v in scenarios]
         self.max_steps = max_steps
         self.render_every_n_gen = render_every_n_gen
         self.save_dir = save_dir
@@ -256,7 +265,7 @@ class NeatTrainer:
 
     def showcase_genome(self, genome, config):
         if self.render_env is None:
-            self.render_env = make_env(self.scenarios[0], max_episode_steps=self.max_steps, render_mode="human",
+            self.render_env = make_env(self.scenarios[0][0], reverse=self.scenarios[0][1], max_episode_steps=self.max_steps, render_mode="human",
                                        action_mode=self.action_mode)
         net = neat.nn.FeedForwardNetwork.create(genome, config)
         run_genome_episode(net, self.render_env)
@@ -274,10 +283,11 @@ class NeatTrainer:
 def run_training(args) -> None:
     random.seed(args.seed)
     np.random.seed(args.seed)
-    save_dir = args.save_dir or os.path.join("models", "neat_" + "+".join(args.scenario))
+    variants = expand_variants(args.scenario, include_reverse=args.include_reverse)
+    save_dir = args.save_dir or os.path.join("models", "neat_" + run_tag(args))
     trainer = NeatTrainer(
         config_path=args.config,
-        scenarios=args.scenario,
+        scenarios=variants,
         max_steps=args.max_steps,
         render_every_n_gen=args.render_every,
         save_dir=save_dir,
@@ -299,7 +309,7 @@ def run_training(args) -> None:
     population.add_reporter(_StdOutReporter(True))
     population.add_reporter(neat.StatisticsReporter())
 
-    print(f"Trening NEAT | trasy: {', '.join(args.scenario)} | akcja: {args.action_mode} | "
+    print(f"Trening NEAT | warianty ({len(variants)}): {', '.join(variant_label(*v) for v in variants)} | akcja: {args.action_mode} | "
           f"populacja: {trainer.config.pop_size} | "
           f"procesy: {trainer.workers} | generacje: {args.gens}"
           + (f" | budżet kroków: {args.max_env_steps:,d}" if args.max_env_steps else ""))
@@ -316,6 +326,7 @@ def run_training(args) -> None:
         elapsed = time.perf_counter() - start
         trainer.close()
         info = {k: v for k, v in vars(args).items()}
+        info["variants"] = [variant_label(*v) for v in variants]
         info.update(save_dir=save_dir, train_time_s=round(elapsed, 1), generations_done=trainer.generation,
                     env_steps_done=trainer.cum_env_steps, best_fitness=trainer.all_time_best_fitness)
         with open(os.path.join(save_dir, "run_info.json"), "w") as f:
@@ -325,12 +336,13 @@ def run_training(args) -> None:
 
 
 def replay_best(args) -> None:
-    model = args.model or os.path.join("models", "neat_" + "+".join(args.scenario), "best_neat_genome.pkl")
+    model = args.model or os.path.join("models", "neat_" + run_tag(args), "best_neat_genome.pkl")
     with open(model, "rb") as f:
         genome = pickle.load(f)
     mode = genome_action_mode(genome)
     config = load_config(args.config, mode)
-    env = make_env(args.scenario[0], max_episode_steps=2500, render_mode="human", action_mode=mode)
+    sc = expand_variants(args.scenario)[0][0]
+    env = make_env(sc, reverse=args.reverse, max_episode_steps=2500, render_mode="human", action_mode=mode)
     net = neat.nn.FeedForwardNetwork.create(genome, config)
     print(f"Odtwarzanie genomu z {model} (Fitness: {getattr(genome, 'fitness', 'N/A')})...")
     try:
@@ -345,11 +357,18 @@ def replay_best(args) -> None:
         env.close()
 
 
+def run_tag(args) -> str:
+    """Nazwa katalogu wyników z listy tras (np. 'track_02', 'train_rev')."""
+    return "+".join(args.scenario) + ("_rev" if args.include_reverse else "")
+
+
 def parse_args():
     p = argparse.ArgumentParser(description="Trening i odtwarzanie NEAT w symulatorze 2D")
     p.add_argument("--config", default=DEFAULT_CONFIG, help="Ścieżka do neat_config.txt")
-    p.add_argument("--scenario", nargs="+", default=["track_02"], choices=sorted(SCENARIOS),
-                   help="Trasa (lub kilka tras) treningowych")
+    p.add_argument("--scenario", nargs="+", default=["track_02"], choices=SCENARIO_CHOICES,
+                   help="Trasa (lub kilka tras) treningowych; grupy: train, test, multitrack, all")
+    p.add_argument("--include-reverse", action="store_true",
+                   help="Trenuj także w przeciwnym kierunku każdej trasy")
     p.add_argument("--gens", type=int, default=50, help="Maksymalna liczba generacji")
     p.add_argument("--max-env-steps", type=int, default=None,
                    help="Zatrzymaj trening po tylu krokach środowiska (porównanie z PPO przy równym budżecie)")
@@ -375,6 +394,7 @@ def parse_args():
     p.add_argument("--no-history", action="store_true", help="Nie zapisuj najlepszego genomu każdej generacji")
     p.add_argument("--play", action="store_true", help="Odtwórz zapisany genom zamiast trenować")
     p.add_argument("--model", default=None, help="Ścieżka do genomu .pkl (dla --play)")
+    p.add_argument("--reverse", action="store_true", help="Odtwarzaj w przeciwnym kierunku trasy (--play)")
     return p.parse_args()
 
 

@@ -18,6 +18,14 @@ Potem:
   4. krzywe uczenia (średnia ± odch. std. po ziarnach) -> <out>/training_curves.png,
   5. topologie najlepszych sieci NEAT -> <out>/neat_topology_sX.png,
   6. tabela zbiorcza (średnia ± odch. std. między ziarnami) -> <out>/summary.md.
+
+Trening na wielu trasach (gałąź multitrack-env), np. trasy treningowe w obu kierunkach i ocena zero-shot
+na trasach testowych, z dodatkową oceną odporności na szum obserwacji i zapisem trajektorii:
+    python -m simulation.run_experiments --out experiments/multitrack --train train --include-reverse \\
+        --eval train test --eval-reverse --obs-noise 0.03 0.06 --save-trajectory
+Wyniki z szumem trafiają do osobnego <out>/eval_noise.csv (eval.csv i summary.md pozostają bez szumu),
+trajektorie (pierwsze ziarno) do <out>/traj/ - wejście dla simulation.plot_analysis.
+
 Jeśli w <out> jest plik human.csv (z simulation.human_player --out <out>/human.csv), trafia do tabeli.
 
 Porównanie jest uczciwe względem liczby kroków środowiska. Czas treningu jest porównywalny tylko wtedy,
@@ -84,6 +92,10 @@ def mu_args(args):
     return out
 
 
+def reverse_args(args):
+    return ["--include-reverse"] if args.include_reverse else []
+
+
 def train_all(args, py):
     jobs = []
     for seed in args.seeds:
@@ -96,7 +108,7 @@ def train_all(args, py):
                     py, "-m", "simulation.train_ppo", "--steps", str(args.steps), "--seed", str(seed),
                     "--n-envs", str(args.workers), "--render-every", "0", "--save-dir", d,
                     "--action-mode", args.action_mode, "--ent-coef", str(args.ppo_ent_coef),
-                    "--scenario", *args.train] + mu_args(args)))
+                    "--scenario", *args.train] + reverse_args(args) + mu_args(args)))
         if "neat" in args.algos:
             d = os.path.join(args.out, "models", f"neat_s{seed}")
             if args.resume and os.path.exists(os.path.join(d, "run_info.json")):
@@ -107,7 +119,7 @@ def train_all(args, py):
                     "--seed", str(seed), "--workers", str(args.workers), "--render-every", "0",
                     "--randomize-spawn", "--episodes-per-genome", str(args.neat_episodes),
                     "--save-dir", d, "--action-mode", args.action_mode, "--scenario", *args.train]
-                    + mu_args(args)))
+                    + reverse_args(args) + mu_args(args)))
     # najdłuższe (PPO) najpierw - lepsze wypełnienie równoległych slotów
     jobs.sort(key=lambda j: 0 if "ppo" in j[0] else 1)
     run_many(jobs, args.jobs, args.dry_run, os.path.join(args.out, "logs"))
@@ -126,7 +138,7 @@ def model_paths(args):
 def evaluate_all(args, py):
     eval_csv = os.path.join(args.out, "eval.csv")
     parts_dir = os.path.join(args.out, "eval_parts")
-    jobs, parts = [], []
+    jobs, parts, noise_parts = [], [], []
     for algo, seed, path in model_paths(args):
         if not args.dry_run and not os.path.exists(path):
             print(f"[brak modelu] {path} - pomijam")
@@ -139,11 +151,29 @@ def evaluate_all(args, py):
             continue
         if not args.dry_run and os.path.exists(part):
             os.remove(part)
-        jobs.append((f"eval_{algo}_s{seed}", [
-            py, "-m", "simulation.evaluate", "--algo", algo, "--model", path, "--scenario", *args.eval,
-            "--mu-scale", *[str(m) for m in args.mu_scale], "--episodes", str(args.episodes),
-            "--randomize-spawn", "--max-steps", str(args.eval_max_steps), "--out", part]))
+        cmd = [py, "-m", "simulation.evaluate", "--algo", algo, "--model", path, "--scenario", *args.eval,
+               "--mu-scale", *[str(m) for m in args.mu_scale], "--episodes", str(args.episodes),
+               "--randomize-spawn", "--max-steps", str(args.eval_max_steps), "--out", part]
+        if args.eval_reverse:
+            cmd.append("--include-reverse")
+        if args.save_trajectory and seed == args.seeds[0]:
+            cmd += ["--save-trajectory", os.path.join(args.out, "traj")]
+        jobs.append((f"eval_{algo}_s{seed}", cmd))
+        # Odporność na szum obserwacji: przy mu = 1.0, osobny plik (nie miesza się z eval.csv i summary.md)
+        for noise in args.obs_noise:
+            npart = os.path.join(parts_dir, f"noise_{algo}_s{seed}_{noise:g}.csv")
+            noise_parts.append(npart)
+            if not args.dry_run and os.path.exists(npart):
+                os.remove(npart)
+            ncmd = [py, "-m", "simulation.evaluate", "--algo", algo, "--model", path,
+                    "--scenario", *(args.noise_eval or args.eval), "--mu-scale", "1.0",
+                    "--obs-noise", str(noise), "--episodes", str(args.episodes), "--randomize-spawn",
+                    "--max-steps", str(args.eval_max_steps), "--out", npart]
+            if args.eval_reverse:
+                ncmd.append("--include-reverse")
+            jobs.append((f"eval_{algo}_s{seed}_noise{noise:g}", ncmd))
     if args.baseline:
+        # regulator referencyjny jeździ tylko w kierunku domyślnym tras
         part = os.path.join(parts_dir, "baseline.csv")
         if not args.dry_run and os.path.exists(part):
             os.remove(part)
@@ -154,9 +184,18 @@ def evaluate_all(args, py):
     run_many(jobs, args.jobs, args.dry_run, os.path.join(args.out, "logs"))
     if args.dry_run:
         return
-    # scalenie wyników w jeden eval.csv
+    merge_csv(parts, eval_csv)
+    print(f"Wyniki ewaluacji: {eval_csv}")
+    if noise_parts:
+        noise_csv = os.path.join(args.out, "eval_noise.csv")
+        merge_csv(noise_parts, noise_csv)
+        print(f"Wyniki ewaluacji z szumem obserwacji: {noise_csv}")
+
+
+def merge_csv(parts, out_path):
+    """Scala pliki CSV o tym samym nagłówku w jeden."""
     header_done = False
-    with open(eval_csv, "w", newline="") as out:
+    with open(out_path, "w", newline="") as out:
         for part in parts:
             if not os.path.exists(part):
                 continue
@@ -169,7 +208,6 @@ def evaluate_all(args, py):
                 header_done = True
             for line in lines[1:]:
                 out.write(line + "\n")
-    print(f"Wyniki ewaluacji: {eval_csv}")
 
 
 def plots_all(args, py):
@@ -271,8 +309,17 @@ def main():
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     p.add_argument("--algos", nargs="+", default=["ppo", "neat"], choices=["ppo", "neat"])
     p.add_argument("--steps", type=int, default=1_500_000, help="Budżet kroków środowiska na jeden trening")
-    p.add_argument("--train", nargs="+", default=["track_02"], help="Trasy treningowe")
-    p.add_argument("--eval", nargs="+", default=DEFAULT_EVAL, help="Trasy ewaluacyjne")
+    p.add_argument("--train", nargs="+", default=["track_02"],
+                   help="Trasy treningowe (lub grupy: train, test, multitrack, all)")
+    p.add_argument("--include-reverse", action="store_true", help="Trening także w przeciwnym kierunku tras")
+    p.add_argument("--eval", nargs="+", default=DEFAULT_EVAL, help="Trasy ewaluacyjne (lub grupy)")
+    p.add_argument("--eval-reverse", action="store_true", help="Ewaluacja także w przeciwnym kierunku tras")
+    p.add_argument("--obs-noise", nargs="*", type=float, default=[],
+                   help="Dodatkowa ewaluacja z szumem obserwacji o tych odchyleniach std (np. 0.03 0.06)")
+    p.add_argument("--noise-eval", nargs="+", default=None,
+                   help="Trasy do ewaluacji z szumem (domyślnie jak --eval)")
+    p.add_argument("--save-trajectory", action="store_true",
+                   help="Zapisz trajektorie przejazdów modeli pierwszego ziarna do <out>/traj")
     p.add_argument("--mu-scale", nargs="+", type=float, default=[1.0, 0.75, 0.5])
     p.add_argument("--episodes", type=int, default=5, help="Przejazdy ewaluacyjne na trasę i mnożnik μ")
     p.add_argument("--eval-max-steps", type=int, default=4000, help="Limit kroków przejazdu (4000 = 160 s)")
@@ -295,6 +342,11 @@ def main():
     p.add_argument("--summarize-only", action="store_true", help="Tylko tabela z istniejącego eval.csv")
     p.add_argument("--dry-run", action="store_true", help="Wypisz polecenia bez uruchamiania")
     args = p.parse_args()
+    # grupy tras (train, test, ...) rozwijane tutaj - regulator referencyjny przyjmuje tylko nazwy tras
+    from simulation.scenarios import resolve_scenarios
+    args.eval = resolve_scenarios(args.eval)
+    if args.noise_eval:
+        args.noise_eval = resolve_scenarios(args.noise_eval)
 
     os.makedirs(args.out, exist_ok=True)
     py = sys.executable
