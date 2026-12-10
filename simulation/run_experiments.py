@@ -3,7 +3,7 @@ Pełna seria eksperymentów porównawczych PPO vs NEAT (rozdział z badaniami) j
 
     # podgląd poleceń bez uruchamiania
     python -m simulation.run_experiments --dry-run
-    # domyślnie: 3 ziarna, 2 mln kroków na przebieg, trening na track_02, ewaluacja na trasach testowych
+    # domyślnie: 3 ziarna, 1,5 mln kroków na przebieg, trening na track_02, ewaluacja na trasach testowych
     python -m simulation.run_experiments --out experiments/v2
     # wznowienie po przerwaniu (gotowe treningi są pomijane), tylko ponowna ewaluacja i podsumowanie
     python -m simulation.run_experiments --out experiments/v2 --resume

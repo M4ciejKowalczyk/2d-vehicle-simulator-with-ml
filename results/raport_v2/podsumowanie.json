@@ -1,0 +1,811 @@
+{
+ "ref_ppo_A": {
+  "completed": [
+   0.9199999999999999,
+   0.09797958971132709,
+   5
+  ],
+  "best_lap": [
+   30.366000000000003,
+   1.6229277248232579,
+   5
+  ],
+  "speed": [
+   47.03672,
+   2.5961968270838027,
+   5
+  ],
+  "sliding": [
+   0.27423200000000003,
+   0.08134968331837564,
+   5
+  ]
+ },
+ "ref_ppo_B": {
+  "completed": [
+   0.8,
+   0.4000000000000001,
+   5
+  ],
+  "best_lap": [
+   33.775999999999996,
+   1.3580103092392184,
+   4
+  ],
+  "speed": [
+   41.77063199999999,
+   1.6540754859002078,
+   5
+  ],
+  "sliding": [
+   0.356452,
+   0.08069298517219448,
+   5
+  ]
+ },
+ "ref_neat_A": {
+  "completed": [
+   0.8400000000000001,
+   0.32,
+   5
+  ],
+  "best_lap": [
+   40.6096,
+   2.673117850002129,
+   5
+  ],
+  "speed": [
+   36.149612,
+   2.073514917452006,
+   5
+  ],
+  "sliding": [
+   0.35449600000000003,
+   0.15216725398061176,
+   5
+  ]
+ },
+ "ref_neat_B": {
+  "completed": [
+   0.8,
+   0.4000000000000001,
+   5
+  ],
+  "best_lap": [
+   38.872,
+   3.050219664220922,
+   4
+  ],
+  "speed": [
+   35.83824,
+   3.4933318567121545,
+   5
+  ],
+  "sliding": [
+   0.432604,
+   0.14071999567936322,
+   5
+  ]
+ },
+ "ref_baseline_A": {
+  "completed": [
+   1.0,
+   0.0,
+   1
+  ],
+  "best_lap": [
+   38.96,
+   0.0,
+   1
+  ],
+  "speed": [
+   36.8957,
+   0.0,
+   1
+  ],
+  "sliding": [
+   0.0864,
+   0.0,
+   1
+  ]
+ },
+ "ref_human_A": {
+  "completed": [
+   0.0,
+   0.0,
+   1
+  ],
+  "best_lap": [
+   NaN,
+   NaN,
+   0
+  ],
+  "speed": [
+   33.582966666666664,
+   0.0,
+   1
+  ],
+  "sliding": [
+   0.36929999999999996,
+   0.0,
+   1
+  ]
+ },
+ "trakcja_ppo_A_track_02_1": [
+  0.9199999999999999,
+  0.09797958971132709,
+  5
+ ],
+ "trakcja_ppo_B_track_02_1": [
+  0.8,
+  0.4000000000000001,
+  5
+ ],
+ "trakcja_neat_A_track_02_1": [
+  0.8400000000000001,
+  0.32,
+  5
+ ],
+ "trakcja_neat_B_track_02_1": [
+  0.8,
+  0.4000000000000001,
+  5
+ ],
+ "trakcja_baseline_A_track_02_1": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_track_02_0.75": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_ppo_B_track_02_0.75": [
+  0.6,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_neat_A_track_02_0.75": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_neat_B_track_02_0.75": [
+  0.4,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_baseline_A_track_02_0.75": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_track_02_0.5": [
+  0.04,
+  0.08,
+  5
+ ],
+ "trakcja_ppo_B_track_02_0.5": [
+  0.12,
+  0.24000000000000002,
+  5
+ ],
+ "trakcja_neat_A_track_02_0.5": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_neat_B_track_02_0.5": [
+  0.2,
+  0.4000000000000001,
+  5
+ ],
+ "trakcja_baseline_A_track_02_0.5": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_track_02_zones_1": [
+  0.32,
+  0.41182520563948,
+  5
+ ],
+ "trakcja_ppo_B_track_02_zones_1": [
+  0.2,
+  0.4000000000000001,
+  5
+ ],
+ "trakcja_neat_A_track_02_zones_1": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_neat_B_track_02_zones_1": [
+  0.4,
+  0.41952353926806063,
+  5
+ ],
+ "trakcja_baseline_A_track_02_zones_1": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_track_02_zones_0.75": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_ppo_B_track_02_zones_0.75": [
+  0.2,
+  0.4000000000000001,
+  5
+ ],
+ "trakcja_neat_A_track_02_zones_0.75": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_neat_B_track_02_zones_0.75": [
+  0.36,
+  0.44542114902640173,
+  5
+ ],
+ "trakcja_baseline_A_track_02_zones_0.75": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_track_02_zones_0.5": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_ppo_B_track_02_zones_0.5": [
+  0.27999999999999997,
+  0.39191835884530846,
+  5
+ ],
+ "trakcja_neat_A_track_02_zones_0.5": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_neat_B_track_02_zones_0.5": [
+  0.04,
+  0.08,
+  5
+ ],
+ "trakcja_baseline_A_track_02_zones_0.5": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_track_01_1": [
+  0.2,
+  0.4000000000000001,
+  5
+ ],
+ "trakcja_ppo_B_track_01_1": [
+  0.2,
+  0.4000000000000001,
+  5
+ ],
+ "trakcja_neat_A_track_01_1": [
+  0.2,
+  0.4000000000000001,
+  5
+ ],
+ "trakcja_neat_B_track_01_1": [
+  0.2,
+  0.4,
+  5
+ ],
+ "trakcja_baseline_A_track_01_1": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_track_01_0.75": [
+  0.4,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_ppo_B_track_01_0.75": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_neat_A_track_01_0.75": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_neat_B_track_01_0.75": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_baseline_A_track_01_0.75": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_track_01_0.5": [
+  0.16,
+  0.32,
+  5
+ ],
+ "trakcja_ppo_B_track_01_0.5": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_neat_A_track_01_0.5": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_neat_B_track_01_0.5": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_baseline_A_track_01_0.5": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_gen_03_1": [
+  0.64,
+  0.44542114902640173,
+  5
+ ],
+ "trakcja_ppo_B_gen_03_1": [
+  0.8,
+  0.4000000000000001,
+  5
+ ],
+ "trakcja_neat_A_gen_03_1": [
+  0.4,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_neat_B_gen_03_1": [
+  0.4800000000000001,
+  0.3709447398198282,
+  5
+ ],
+ "trakcja_baseline_A_gen_03_1": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_gen_03_0.75": [
+  0.4,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_ppo_B_gen_03_0.75": [
+  0.52,
+  0.44899888641287294,
+  5
+ ],
+ "trakcja_neat_A_gen_03_0.75": [
+  0.4,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_neat_B_gen_03_0.75": [
+  0.44000000000000006,
+  0.40792156108742283,
+  5
+ ],
+ "trakcja_baseline_A_gen_03_0.75": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_gen_03_0.5": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_ppo_B_gen_03_0.5": [
+  0.6,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_neat_A_gen_03_0.5": [
+  0.2,
+  0.4000000000000001,
+  5
+ ],
+ "trakcja_neat_B_gen_03_0.5": [
+  0.27999999999999997,
+  0.39191835884530846,
+  5
+ ],
+ "trakcja_baseline_A_gen_03_0.5": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_gen_04_1": [
+  0.32,
+  0.41182520563948,
+  5
+ ],
+ "trakcja_ppo_B_gen_04_1": [
+  0.5599999999999999,
+  0.463033476111609,
+  5
+ ],
+ "trakcja_neat_A_gen_04_1": [
+  0.76,
+  0.3878143885933063,
+  5
+ ],
+ "trakcja_neat_B_gen_04_1": [
+  0.8,
+  0.30983866769659335,
+  5
+ ],
+ "trakcja_baseline_A_gen_04_1": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_gen_04_0.75": [
+  0.2,
+  0.4,
+  5
+ ],
+ "trakcja_ppo_B_gen_04_0.75": [
+  0.4,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_neat_A_gen_04_0.75": [
+  0.6,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_neat_B_gen_04_0.75": [
+  0.6,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_baseline_A_gen_04_0.75": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trakcja_ppo_A_gen_04_0.5": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_ppo_B_gen_04_0.5": [
+  0.4,
+  0.48989794855663565,
+  5
+ ],
+ "trakcja_neat_A_gen_04_0.5": [
+  0.0,
+  0.0,
+  5
+ ],
+ "trakcja_neat_B_gen_04_0.5": [
+  0.36,
+  0.44542114902640173,
+  5
+ ],
+ "trakcja_baseline_A_gen_04_0.5": [
+  1.0,
+  0.0,
+  1
+ ],
+ "trening_ppo_A": {
+  "czas_min": [
+   18.305333333333333,
+   0.09230023474148591,
+   5
+  ],
+  "pierwsze_okr_mln": [
+   0.8400000000000001,
+   0.2831077533378413,
+   5
+  ],
+  "z_okr": [
+   5,
+   5
+  ],
+  "parametry": [
+   6275.0,
+   0.0,
+   5
+  ],
+  "wejscia": [
+   29.0,
+   0.0,
+   5
+  ],
+  "przebiegi": [
+   {
+    "algo": "ppo",
+    "seed": "0",
+    "minutes": 18.28166666666667,
+    "first_lap": 1000000.0,
+    "params": 6275,
+    "hidden": 128,
+    "inputs": 29
+   },
+   {
+    "algo": "ppo",
+    "seed": "1",
+    "minutes": 18.478333333333335,
+    "first_lap": 650000.0,
+    "params": 6275,
+    "hidden": 128,
+    "inputs": 29
+   },
+   {
+    "algo": "ppo",
+    "seed": "2",
+    "minutes": 18.256666666666668,
+    "first_lap": 600000.0,
+    "params": 6275,
+    "hidden": 128,
+    "inputs": 29
+   },
+   {
+    "algo": "ppo",
+    "seed": "3",
+    "minutes": 18.206666666666667,
+    "first_lap": 1325000.0,
+    "params": 6275,
+    "hidden": 128,
+    "inputs": 29
+   },
+   {
+    "algo": "ppo",
+    "seed": "4",
+    "minutes": 18.303333333333335,
+    "first_lap": 625000.0,
+    "params": 6275,
+    "hidden": 128,
+    "inputs": 29
+   }
+  ]
+ },
+ "trening_ppo_B": {
+  "czas_min": [
+   18.207,
+   0.056089214649520276,
+   5
+  ],
+  "pierwsze_okr_mln": [
+   0.78125,
+   0.33882840421074495,
+   4
+  ],
+  "z_okr": [
+   4,
+   5
+  ],
+  "parametry": [
+   6275.0,
+   0.0,
+   5
+  ],
+  "wejscia": [
+   29.0,
+   0.0,
+   5
+  ],
+  "przebiegi": [
+   {
+    "algo": "ppo",
+    "seed": "0",
+    "minutes": 18.206666666666667,
+    "first_lap": 400000.0,
+    "params": 6275,
+    "hidden": 128,
+    "inputs": 29
+   },
+   {
+    "algo": "ppo",
+    "seed": "1",
+    "minutes": 18.201666666666664,
+    "first_lap": NaN,
+    "params": 6275,
+    "hidden": 128,
+    "inputs": 29
+   },
+   {
+    "algo": "ppo",
+    "seed": "2",
+    "minutes": 18.145,
+    "first_lap": 750000.0,
+    "params": 6275,
+    "hidden": 128,
+    "inputs": 29
+   },
+   {
+    "algo": "ppo",
+    "seed": "3",
+    "minutes": 18.31,
+    "first_lap": 650000.0,
+    "params": 6275,
+    "hidden": 128,
+    "inputs": 29
+   },
+   {
+    "algo": "ppo",
+    "seed": "4",
+    "minutes": 18.171666666666667,
+    "first_lap": 1325000.0,
+    "params": 6275,
+    "hidden": 128,
+    "inputs": 29
+   }
+  ]
+ },
+ "trening_neat_A": {
+  "czas_min": [
+   7.5087,
+   0.047041636403887574,
+   5
+  ],
+  "pierwsze_okr_mln": [
+   0.16631620000000003,
+   0.0642204872650465,
+   5
+  ],
+  "z_okr": [
+   5,
+   5
+  ],
+  "parametry": [
+   15.4,
+   8.357032966310472,
+   5
+  ],
+  "wejscia": [
+   7.6,
+   3.97994974842648,
+   5
+  ],
+  "przebiegi": [
+   {
+    "algo": "neat",
+    "seed": "0",
+    "minutes": 7.464333333333333,
+    "first_lap": 259681.0,
+    "params": 7,
+    "conns": 3,
+    "hidden": 1,
+    "inputs": 2
+   },
+   {
+    "algo": "neat",
+    "seed": "1",
+    "minutes": 7.447,
+    "first_lap": 89748.0,
+    "params": 26,
+    "conns": 19,
+    "hidden": 4,
+    "inputs": 11
+   },
+   {
+    "algo": "neat",
+    "seed": "2",
+    "minutes": 7.518666666666666,
+    "first_lap": 156109.0,
+    "params": 25,
+    "conns": 18,
+    "hidden": 4,
+    "inputs": 13
+   },
+   {
+    "algo": "neat",
+    "seed": "3",
+    "minutes": 7.539833333333333,
+    "first_lap": 108635.0,
+    "params": 8,
+    "conns": 5,
+    "hidden": 0,
+    "inputs": 5
+   },
+   {
+    "algo": "neat",
+    "seed": "4",
+    "minutes": 7.573666666666667,
+    "first_lap": 217408.0,
+    "params": 11,
+    "conns": 7,
+    "hidden": 1,
+    "inputs": 7
+   }
+  ]
+ },
+ "trening_neat_B": {
+  "czas_min": [
+   7.491066666666666,
+   0.06957957874102003,
+   5
+  ],
+  "pierwsze_okr_mln": [
+   0.1869672,
+   0.08459289379942028,
+   5
+  ],
+  "z_okr": [
+   5,
+   5
+  ],
+  "parametry": [
+   20.0,
+   3.5777087639996634,
+   5
+  ],
+  "wejscia": [
+   9.8,
+   2.5612496949731396,
+   5
+  ],
+  "przebiegi": [
+   {
+    "algo": "neat",
+    "seed": "0",
+    "minutes": 7.537333333333334,
+    "first_lap": 108645.0,
+    "params": 19,
+    "conns": 14,
+    "hidden": 2,
+    "inputs": 10
+   },
+   {
+    "algo": "neat",
+    "seed": "1",
+    "minutes": 7.401,
+    "first_lap": 261631.0,
+    "params": 18,
+    "conns": 13,
+    "hidden": 2,
+    "inputs": 8
+   },
+   {
+    "algo": "neat",
+    "seed": "2",
+    "minutes": 7.411666666666666,
+    "first_lap": 259140.0,
+    "params": 27,
+    "conns": 21,
+    "hidden": 3,
+    "inputs": 12
+   },
+   {
+    "algo": "neat",
+    "seed": "3",
+    "minutes": 7.547166666666667,
+    "first_lap": 61840.0,
+    "params": 19,
+    "conns": 15,
+    "hidden": 1,
+    "inputs": 13
+   },
+   {
+    "algo": "neat",
+    "seed": "4",
+    "minutes": 7.558166666666667,
+    "first_lap": 243580.0,
+    "params": 17,
+    "conns": 10,
+    "hidden": 4,
+    "inputs": 6
+   }
+  ]
+ }
+}

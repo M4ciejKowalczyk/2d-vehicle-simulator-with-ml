@@ -31,7 +31,6 @@ def main():
     start_time = time.perf_counter()
 
     for _ in range(num_steps):
-        # Lekka preferencja jazdy do przodu podczas losowego testu
         # Akcja [skręt, gaz, hamulec]; preferencja gazu nad hamulcem podczas losowego testu
         action = env.action_space.sample()
         action[1] = np.clip(action[1] + 0.5, -1.0, 1.0)

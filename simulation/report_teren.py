@@ -81,7 +81,7 @@ def main():
         r = run_episode(PurePursuitDriver(env), env, seed=0, max_laps=100)
         env.close()
         cells.append(cell([r["completed"]], np.array([r["best_lap_s"]])))
-    lines.append("regulator & - & " + " & ".join(cells) + " \\\\")
+    lines.append("regulator & -- & " + " & ".join(cells) + " \\\\")
     lines += ["\\bottomrule", "\\end{tabular}"]
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     open(args.out, "w", encoding="utf-8").write("\n".join(lines) + "\n")

@@ -13,7 +13,7 @@ from simulation.engine.sensors import Sensor
 from simulation.engine.progress import TrackProgress
 
 class CarEnv(gym.Env):
-    metadata = {'render_modes': ['human'], "render_fps": 50}
+    metadata = {'render_modes': ['human'], "render_fps": 25}  # decyzja agenta co 2 x 0,02 s
 
     # Stałe normalizacyjne dla stanu wewnętrznego pojazdu
     MAX_SPEED_NORM = 40.0  # m/s (ok. 144 km/h)

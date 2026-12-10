@@ -84,7 +84,7 @@ def main():
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(9, 3.9), sharey=True)
     ppo_runs = [load_ppo(d, args.metric) for d in args.ppo]
     neat_runs = [load_neat(f, args.metric) for f in args.neat]
     plot_group(axes, ppo_runs, "#2a6fdb", "PPO", args.aggregate)
@@ -100,10 +100,10 @@ def main():
                     ax.axhline(k * step, color="#999", lw=0.6, ls="--")
         ax.set_ylim(top=ymax)
         ax.grid(alpha=0.3)
-        ax.legend(loc="upper left", fontsize=9)
+        ax.legend(loc="upper left", fontsize=9.5)
     if args.aggregate:
-        axes[0].set_title("średnia $\\pm$ odch. std., najlepszy dotychczasowy wynik", fontsize=10)
-        axes[1].set_title("poszczególne przebiegi", fontsize=10)
+        axes[0].set_title("średnia $\\pm$ odch. std., najlepszy dotychczasowy wynik", fontsize=10.5)
+        axes[1].set_title("poszczególne przebiegi", fontsize=10.5)
     axes[0].set_xlabel("kroki środowiska")
     axes[1].set_xlabel("czas treningu [min]")
     axes[0].set_ylabel("postęp w epizodzie [okrążenia]" if args.metric == "lap_frac"

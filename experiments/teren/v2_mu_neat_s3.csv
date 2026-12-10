@@ -1,0 +1,16 @@
+algo,model,scenario,mu_scale,episode,seed,randomize_spawn,lap_length_m,completed,laps,first_lap_s,best_lap_s,offtrack,stuck,wrong_way,progress_m,lap_fraction,avg_speed_kph,mean_slip,sliding_frac,grip_usage_mean,reward,steps,sim_time_s
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_5,1.0,0,0,1,401.3,1,3,46.08,39.96,0,0,0,1525.5877,3.8013,34.3257,0.3936,0.2276,0.5496,1510.5237,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_5,1.0,1,1,1,401.3,1,3,46.28,40.0,0,0,0,1523.2592,3.7955,34.2733,0.3942,0.2265,0.5498,1508.034,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_5,1.0,2,2,1,401.3,1,3,46.4,40.12,0,0,0,1521.3956,3.7909,34.2314,0.3928,0.2271,0.5489,1506.3676,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_5,1.0,3,3,1,401.3,1,3,46.44,40.04,0,0,0,1521.6028,3.7914,34.2361,0.3903,0.2274,0.5481,1506.561,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_5,1.0,4,4,1,401.3,1,3,46.4,40.0,0,0,0,1523.0521,3.795,34.2687,0.3923,0.2275,0.5498,1508.0086,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_10,1.0,0,0,1,401.3,1,3,44.12,39.2,0,0,0,1589.2592,3.96,35.7583,0.4295,0.2256,0.5796,1574.2432,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_10,1.0,1,1,1,401.3,1,3,44.08,39.08,0,0,0,1588.4663,3.958,35.7405,0.4257,0.2266,0.5778,1573.4669,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_10,1.0,2,2,1,401.3,1,3,44.28,39.0,0,0,0,1588.9667,3.9593,35.7518,0.4298,0.2246,0.5777,1574.0083,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_10,1.0,3,3,1,401.3,1,3,44.44,39.12,0,0,0,1589.7596,3.9612,35.7696,0.426,0.2262,0.5777,1574.7729,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_10,1.0,4,4,1,401.3,1,3,44.16,38.96,0,0,0,1589.5521,3.9607,35.7649,0.4264,0.2252,0.5775,1574.5476,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_15,1.0,0,0,1,401.3,1,3,42.76,40.2,0,0,0,1566.3303,3.9029,35.2424,0.4689,0.2356,0.6054,1550.7177,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_15,1.0,1,1,1,401.3,1,3,42.72,39.92,0,0,0,1570.5374,3.9133,35.3371,0.4681,0.2349,0.6059,1554.8626,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_15,1.0,2,2,1,401.3,1,3,43.12,40.12,0,0,0,1560.6236,3.8886,35.114,0.4661,0.2345,0.6046,1545.0743,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_15,1.0,3,3,1,401.3,1,3,42.96,40.28,0,0,0,1562.6236,3.8936,35.159,0.4669,0.2347,0.6047,1547.0898,4000,160.0
+neat,experiments/v2_mu/models/neat_s3/best_neat_genome.pkl,track_02_teren_15,1.0,4,4,1,401.3,1,3,42.96,40.04,0,0,0,1566.8303,3.9041,35.2537,0.4683,0.2341,0.6058,1551.2474,4000,160.0

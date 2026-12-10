@@ -1,0 +1,4 @@
+algo,model,scenario,mu_scale,episode,seed,randomize_spawn,lap_length_m,completed,laps,first_lap_s,best_lap_s,offtrack,stuck,wrong_way,progress_m,lap_fraction,avg_speed_kph,mean_slip,sliding_frac,grip_usage_mean,reward,steps,sim_time_s
+human,human,track_02,1.0,0,0,0,401.3,0,0,nan,nan,1,0,0,182.1563,0.4539,28.7112,2.5166,0.4159,0.8412,78.9748,571,22.84
+human,human,track_02,1.0,1,1,0,401.3,0,0,nan,nan,1,0,0,255.3401,0.6362,33.5974,1.4452,0.3567,0.7853,152.1365,684,27.36
+human,human,track_02,1.0,2,2,0,401.3,0,0,nan,nan,1,0,0,254.133,0.6332,38.4403,1.0251,0.3353,0.8473,151.4106,595,23.8

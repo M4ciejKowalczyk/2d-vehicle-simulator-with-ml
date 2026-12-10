@@ -1,0 +1,16 @@
+algo,model,scenario,mu_scale,episode,seed,randomize_spawn,lap_length_m,completed,laps,first_lap_s,best_lap_s,offtrack,stuck,wrong_way,progress_m,lap_fraction,avg_speed_kph,mean_slip,sliding_frac,grip_usage_mean,reward,steps,sim_time_s
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_5,1.0,0,0,1,401.3,0,0,nan,nan,1,0,0,238.3609,0.5939,27.6094,0.6511,0.2091,0.6552,135.1499,777,31.08
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_5,1.0,1,1,1,401.3,0,0,nan,nan,1,0,0,237.8609,0.5927,29.2452,0.7138,0.2411,0.7156,134.7231,732,29.28
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_5,1.0,2,2,1,401.3,0,0,nan,nan,1,0,0,238.5684,0.5944,29.6154,0.7085,0.2393,0.735,135.3837,725,29.0
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_5,1.0,3,3,1,401.3,0,0,nan,nan,1,0,0,238.3613,0.5939,29.0291,0.6937,0.2314,0.7066,135.1804,739,29.56
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_5,1.0,4,4,1,401.3,0,0,nan,nan,1,0,0,237.8609,0.5927,39.352,0.5455,0.2996,0.7601,135.4607,544,21.76
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_10,1.0,0,0,1,401.3,0,0,nan,nan,1,0,0,237.4467,0.5917,28.1557,0.6572,0.2227,0.6757,134.3021,759,30.36
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_10,1.0,1,1,1,401.3,0,0,nan,nan,1,0,0,236.9467,0.5904,28.2453,0.6617,0.2225,0.6778,133.8043,755,30.2
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_10,1.0,2,2,1,401.3,0,0,nan,nan,0,0,1,207.8344,0.5179,22.7004,0.6725,0.2191,0.7157,104.3053,824,32.96
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_10,1.0,3,3,1,401.3,0,0,nan,nan,1,0,0,237.24,0.5911,28.3554,0.6487,0.2224,0.6813,134.1085,753,30.12
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_10,1.0,4,4,1,401.3,0,0,nan,nan,1,0,0,236.9467,0.5904,27.7311,0.6582,0.2269,0.6625,133.743,769,30.76
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_15,1.0,0,0,1,401.3,0,0,nan,nan,1,0,0,235.8254,0.5876,28.4127,0.6504,0.2182,0.6955,132.6731,747,29.88
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_15,1.0,1,1,1,401.3,0,0,nan,nan,1,0,0,236.0325,0.5881,28.5907,0.6517,0.212,0.6953,132.9234,743,29.72
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_15,1.0,2,2,1,401.3,0,0,nan,nan,0,0,1,206.6273,0.5149,22.218,0.6226,0.1989,0.688,103.1526,837,33.48
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_15,1.0,3,3,1,401.3,0,0,nan,nan,0,0,1,207.1273,0.5161,22.2187,0.6195,0.1967,0.6847,103.6459,839,33.56
+ppo,experiments/v2_mu/models/ppo_s1/best_model.zip,track_02_teren_15,1.0,4,4,1,401.3,0,0,nan,nan,1,0,0,236.0325,0.5881,28.3996,0.6426,0.2199,0.6892,132.9051,748,29.92

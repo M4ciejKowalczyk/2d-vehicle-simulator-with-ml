@@ -6,3 +6,12 @@ results/*.mp4
 # wyniki serii eksperymentów (duże; do repo wrzucać wybrane pliki ręcznie)
 experiments/**/models/**/monitor/
 experiments/**/models/**/history/
+# środowisko Pythona i pliki tymczasowe
+.venv/
+venv/
+*.pyc
+STATUS_BADAN.txt
+log_*.txt
+# z wyników serii w repozytorium są tylko najlepsze modele, logi treningu i ewaluacje
+experiments/**/final_model.zip
+experiments/**/logs/

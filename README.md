@@ -220,8 +220,24 @@ python -m simulation.run_experiments --out experiments/v2_mu --seeds 0 1 2 3 4 -
 python -m simulation.run_experiments --dry-run                      # podgląd poleceń
 
 # tablice LaTeX i wykresy do rozdziału 7
-python -m simulation.report --series A=experiments/v2 B=experiments/v2_mu --out results/raport_v2
+python -m simulation.report --series A=experiments/v2 B=experiments/v2_mu --out results/raport_v2 \
+    --human experiments/czlowiek.csv
+python -m simulation.report_teren --parts experiments/teren --flat A=experiments/v2 B=experiments/v2_mu \
+    --out results/raport_v2/tab_teren.tex
+python -m simulation.plot_training --ppo experiments/v2/models/ppo_s{0,1,2,3,4} \
+    --neat experiments/v2/models/neat_s{0,1,2,3,4}/neat_log.csv --aggregate --lap-length 401.3 \
+    --out results/raport_v2/krzywe_A.png
+python -m simulation.neat_topology --model experiments/v2/models/neat_s0/best_neat_genome.pkl \
+    --log experiments/v2/models/neat_s0/neat_log.csv --out results/raport_v2/neat_topologia_A_s0.png
+
+# testy statystyczne z rozdziału 7 (Mann-Whitney, Wilcoxon) - wymaga scipy
+python -m simulation.stats_tests --series A=experiments/v2 B=experiments/v2_mu --teren experiments/teren
 ```
+
+Wyniki serii A i B użyte w pracy są w repozytorium: `experiments/v2` i `experiments/v2_mu` (`eval.csv`,
+wyniki cząstkowe, `summary.md`, najlepsze modele i logi treningu bez historii generacji), `experiments/teren`
+(trasy z nierównościami terenu) i `experiments/czlowiek.csv` (przejazdy człowieka). Tablice i wykresy
+wygenerowane z tych danych są w `results/raport_v2`.
 
 Na Windows to samo robi `uruchom_badania.bat` (tworzy `.venv`, instaluje biblioteki, uruchamia obie serie;
 stan w `STATUS_BADAN.txt`), a przejazd człowieka - `jazda_czlowieka.bat` (wynik w `experiments/czlowiek.csv`).

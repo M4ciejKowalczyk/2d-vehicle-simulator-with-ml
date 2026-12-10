@@ -86,7 +86,7 @@ def agg(pm, series, algo, scenario, mu, key):
 def fmt(ms, digits=1, pct=False):
     mean, std, n = ms
     if math.isnan(mean):
-        return "-"
+        return "--"
     if pct:
         return f"{100 * mean:.0f}" + (f" $\\pm$ {100 * std:.0f}" if n > 1 else "") + "\\%"
     s = f"{mean:.{digits}f}".replace(".", "{,}")
@@ -215,7 +215,7 @@ def failure_plot(rows, labels, reference, out_dir, plt):
     except Exception as e:  # noqa: BLE001
         print(f"[mapa toru] {e}")
 
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.6), gridspec_kw={"width_ratios": [1, 1.25]})
+    fig, axes = plt.subplots(1, 2, figsize=(9, 4.0), gridspec_kw={"width_ratios": [1, 1.25]})
     ax = axes[0]
     if track_img is not None and centre is not None:
         ax.imshow(track_img, extent=(0, sm.shape[1] / ppm, sm.shape[0] / ppm, 0))
@@ -232,20 +232,20 @@ def failure_plot(rows, labels, reference, out_dir, plt):
         for sv, txt in ((0.0, "start"), (100.0, "100 m"), (200.0, "200 m"), (300.0, "300 m")):
             x, y = np.interp(sv, s_axis, centre[:, 0]), np.interp(sv, s_axis, centre[:, 1])
             import matplotlib.patheffects as pe
-            ax.annotate(txt, (x, y), xytext=(6, 6), textcoords="offset points", fontsize=8,
+            ax.annotate(txt, (x, y), xytext=(6, 6), textcoords="offset points", fontsize=9,
                         color="white", fontweight="bold", path_effects=[pe.withStroke(linewidth=2, foreground="k")])
             ax.plot(x, y, "w+", ms=7, mew=1.5)
         ax.set_xlabel("x [m]")
         ax.set_ylabel("y [m]")
-        ax.set_title(f"Trasa {reference}", fontsize=10)
+        ax.set_title(f"Trasa {reference}", fontsize=11)
     ax = axes[1]
     bins = np.arange(0, lap + 10, 10)
     ax.hist([fails[k] for k in keys], bins=bins, stacked=True, color=[colors[k] for k in keys],
             label=[names[k] for k in keys])
     ax.set_xlabel("położenie wzdłuż okrążenia [m]")
     ax.set_ylabel("liczba nieudanych przejazdów")
-    ax.set_title("Rozkład wzdłuż okrążenia (wszystkie μ)", fontsize=10)
-    ax.legend(fontsize=8)
+    ax.set_title("Rozkład wzdłuż okrążenia (wszystkie μ)", fontsize=11)
+    ax.legend(fontsize=9)
     ax.grid(alpha=0.3)
     fig.tight_layout()
     fig.savefig(os.path.join(out_dir, "miejsca_awarii.png"), dpi=170)
@@ -291,7 +291,7 @@ def main():
             bl = agg(pm, s, algo, args.reference, 1.0, "best_lap")
             sp = agg(pm, s, algo, args.reference, 1.0, "speed")
             sl = agg(pm, s, algo, args.reference, 1.0, "sliding")
-            lines.append(f"{NAMES.get(algo, algo)} & {s if algo in ('ppo', 'neat') else '-'} & {c[2]} & "
+            lines.append(f"{NAMES.get(algo, algo)} & {s if algo in ('ppo', 'neat') else '--'} & {c[2]} & "
                          f"{fmt(c, pct=True)} & {fmt(bl, 2)} & {fmt(sp)} & {fmt(sl, pct=True)} \\\\")
             summary[f"ref_{algo}_{s}"] = {"completed": c, "best_lap": bl, "speed": sp, "sliding": sl}
     lines += ["\\bottomrule", "\\end{tabular}"]
@@ -339,7 +339,7 @@ def main():
 
     colors = {"ppo": "#2a6fdb", "neat": "#e07b00", "baseline": "#555555"}
     styles = {labels[0]: "-", **({labels[1]: "--"} if len(labels) > 1 else {})}
-    fig, ax = plt.subplots(figsize=(7, 4.2))
+    fig, ax = plt.subplots(figsize=(6.2, 3.9))
     for a, s in cols:
         ys = []
         for mu in mus:
@@ -354,7 +354,7 @@ def main():
     ax.invert_xaxis()
     ax.set_ylim(-3, 103)
     ax.grid(alpha=0.3)
-    ax.legend(fontsize=8)
+    ax.legend(fontsize=9.5)
     fig.tight_layout()
     fig.savefig(os.path.join(args.out, "trakcja.png"), dpi=170)
     plt.close(fig)
@@ -372,7 +372,7 @@ def main():
         xl.append(NAMES.get(a, a) + (f"\nseria {s}" if a in ("ppo", "neat") else ""))
     ax.set_xticks(xt, xl)
     ax.set_ylabel("najlepsze okrążenie [s]")
-    ax.set_title(f"Trasa referencyjna ({args.reference}), μ × 1", fontsize=10)
+    ax.set_title(f"Trasa referencyjna ({args.reference}), μ × 1", fontsize=11)
     ax.grid(alpha=0.3, axis="y")
     fig.tight_layout()
     fig.savefig(os.path.join(args.out, "czasy_okrazen.png"), dpi=170)

@@ -1,0 +1,31 @@
+{
+  "config": "C:\\inzynierka\\badania_v2\\simulation\\configs\\neat_config.txt",
+  "scenario": [
+    "track_02"
+  ],
+  "gens": 100000,
+  "max_env_steps": 1500000,
+  "max_steps": 1500,
+  "action_mode": "separate",
+  "render_every": 0,
+  "fitness": "reward",
+  "episodes_per_genome": 1,
+  "randomize_spawn": true,
+  "no_random_start": false,
+  "mu_scale_range": [
+    0.5,
+    1.0
+  ],
+  "mu_curriculum": null,
+  "curriculum_frac": 0.5,
+  "workers": 1,
+  "seed": 4,
+  "save_dir": "experiments/v2_mu\\models\\neat_s4",
+  "no_history": false,
+  "play": false,
+  "model": null,
+  "train_time_s": 453.5,
+  "generations_done": 90,
+  "env_steps_done": 1515016,
+  "best_fitness": 554.3157399000021
+}

@@ -31,7 +31,7 @@ if errorlevel 1 (
     echo Instalacja bibliotek - pierwszy raz kilka minut...
     python -m pip install --upgrade pip > log_instalacja.txt 2>&1
     python -m pip install torch --index-url https://download.pytorch.org/whl/cpu >> log_instalacja.txt 2>&1
-    python -m pip install "gymnasium==1.4.0" "neat-python==2.0.0" "numpy<2.3" "Pillow>=11" "pygame==2.6.1" "stable-baselines3>=2.4" matplotlib tensorboard >> log_instalacja.txt 2>&1
+    python -m pip install -r requirements.txt >> log_instalacja.txt 2>&1
 )
 python -c "import torch, stable_baselines3, neat, gymnasium; print('OK biblioteki', torch.__version__)" >> log_instalacja.txt 2>&1
 if errorlevel 1 (

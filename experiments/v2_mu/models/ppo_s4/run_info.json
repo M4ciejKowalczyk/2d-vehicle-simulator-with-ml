@@ -1,0 +1,38 @@
+{
+  "scenario": [
+    "track_02"
+  ],
+  "steps": 1500000,
+  "n_envs": 1,
+  "max_steps": 1500,
+  "action_mode": "separate",
+  "no_randomize": false,
+  "no_random_start": false,
+  "mu_scale_range": [
+    0.5,
+    1.0
+  ],
+  "mu_curriculum": null,
+  "curriculum_frac": 0.5,
+  "eval_every": 25000,
+  "render_every": 0,
+  "save_dir": "experiments/v2_mu\\models\\ppo_s4",
+  "seed": 4,
+  "lr": 0.0003,
+  "n_steps": 1024,
+  "batch_size": 256,
+  "n_epochs": 10,
+  "gamma": 0.995,
+  "gae_lambda": 0.95,
+  "clip_range": 0.2,
+  "ent_coef": 0.01,
+  "hidden": 64,
+  "log_std_init_steer": -2.0,
+  "use_sde": false,
+  "sde_sample_freq": 4,
+  "log_std_init": -1.0,
+  "play": false,
+  "model": null,
+  "train_time_s": 1090.3,
+  "timesteps_done": 1500160
+}

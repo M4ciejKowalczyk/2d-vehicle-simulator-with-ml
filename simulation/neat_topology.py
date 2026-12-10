@@ -100,7 +100,7 @@ def draw(genome, config, out_path, log_path=None, title=None):
         pos[k] = (1.0, -(j + 1) * n_in / (len(outputs) + 1))
 
     ncols = 2 if log_path else 1
-    fig, axes = plt.subplots(1, ncols, figsize=(12 if log_path else 8, 9),
+    fig, axes = plt.subplots(1, ncols, figsize=(9.5 if log_path else 6.5, 6.8),
                              gridspec_kw={"width_ratios": [3, 2]} if log_path else None)
     ax = axes[0] if log_path else axes
     weights = [abs(c.weight) for _, c in summary["enabled"]] or [1.0]
@@ -117,7 +117,7 @@ def draw(genome, config, out_path, log_path=None, title=None):
         x, y = pos[k]
         ax.scatter([x], [y], s=40, color="#333" if k in used else "#ccc", zorder=2)
         ax.text(x - 0.02, y, names_in[i] if i < len(names_in) else str(k), ha="right", va="center",
-                fontsize=8, color="#222" if k in used else "#aaa")
+                fontsize=9, color="#222" if k in used else "#aaa")
     for n in hidden:
         ax.scatter(*pos[n], s=90, color="#f4a261", edgecolor="#333", zorder=3)
     for j, k in enumerate(outputs):
@@ -125,12 +125,12 @@ def draw(genome, config, out_path, log_path=None, title=None):
         ax.scatter([x], [y], s=120, color="#2a9d8f", edgecolor="#333", zorder=3)
         out_names = OUTPUT_NAMES[genome_action_mode(genome)]
         ax.text(x + 0.02, y, out_names[j] if j < len(out_names) else str(k), ha="left", va="center",
-                fontsize=10, fontweight="bold")
+                fontsize=11, fontweight="bold")
     ax.set_xlim(-0.45, 1.2)
     ax.axis("off")
     n_nodes, n_conns = genome.size()
-    ax.set_title(title or f"Topologia NEAT - neurony ukryte: {len(hidden)}, aktywne połączenia: {n_conns}, "
-                          f"wykorzystane wejścia: {len(used)}/{n_in}", fontsize=10)
+    ax.set_title(title or f"Topologia NEAT\nneurony ukryte: {len(hidden)}, aktywne połączenia: {n_conns}, "
+                          f"wykorzystane wejścia: {len(used)}/{n_in}", fontsize=10.5)
 
     if log_path:
         with open(log_path, newline="") as f:
@@ -149,11 +149,11 @@ def draw(genome, config, out_path, log_path=None, title=None):
             ax3.set_ylabel("aktywne połączenia")
             h1, l1 = ax2.get_legend_handles_labels()
             h2, l2 = ax3.get_legend_handles_labels()
-            ax3.legend(h1 + h2, l1 + l2, fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=2,
+            ax3.legend(h1 + h2, l1 + l2, fontsize=9, loc="upper center", bbox_to_anchor=(0.5, -0.11), ncol=1,
                        framealpha=1.0)
         ax2.set_xlabel("generacja")
         ax2.set_ylabel("neurony ukryte")
-        ax2.set_title("Złożoność sieci w kolejnych generacjach", fontsize=10)
+        ax2.set_title("Złożoność sieci\nw kolejnych generacjach", fontsize=10.5)
         ax2.grid(alpha=0.3)
 
     fig.tight_layout()
